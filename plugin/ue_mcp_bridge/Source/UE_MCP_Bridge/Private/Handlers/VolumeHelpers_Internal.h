@@ -17,7 +17,7 @@ namespace UEMCP
 	 *  downstream samplers.
 	 *
 	 *  Shared by LevelHandlers (SpawnVolume / SetVolumeProperties) and
-	 *  PCGHandlers (PCG volume creation). Issue #238.
+	 *  GameplayHandlers. Issue #238.
 	 */
 	void BuildVolumeAsCube(UWorld* World, AVolume* Volume, const FVector& HalfExtent);
 }

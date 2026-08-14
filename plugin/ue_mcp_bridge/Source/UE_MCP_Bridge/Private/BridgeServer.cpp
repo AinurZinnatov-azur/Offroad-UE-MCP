@@ -30,26 +30,17 @@
 #include "Handlers/ProjectHandlers.h"
 #include "Handlers/LevelHandlers.h"
 #include "Handlers/ReflectionHandlers.h"
-#include "Handlers/GasHandlers.h"
 #include "Handlers/GameplayHandlers.h"
 #include "Handlers/DialogHandlers.h"
 #include "Handlers/MaterialHandlers.h"
-#include "Handlers/AnimationHandlers.h"
-#include "Handlers/AudioHandlers.h"
 #include "Handlers/WidgetHandlers.h"
 #include "Handlers/FoliageHandlers.h"
-#include "Handlers/LandscapeHandlers.h"
 #include "Handlers/NetworkingHandlers.h"
 #include "Handlers/NiagaraHandlers.h"
-#include "Handlers/PCGHandlers.h"
 #include "Handlers/SequencerHandlers.h"
 #include "Handlers/SplineHandlers.h"
 #include "Handlers/PhysicsHandlers.h"
-#include "Handlers/DemoHandlers.h"
 #include "Handlers/StateTreeHandlers.h"
-#include "Handlers/ChooserHandlers.h"
-#include "Handlers/EpicHandlers.h"
-#include "Handlers/FabHandlers.h"
 #include "Handlers/LockHandlers.h"
 #include "Handlers/DiffHandlers.h"
 
@@ -132,27 +123,18 @@ FMCPBridgeServer::FMCPBridgeServer(int32 Port, const FString& InPortSource, bool
 	FBlueprintHandlers::RegisterHandlers(HandlerRegistry);
 	FLevelHandlers::RegisterHandlers(HandlerRegistry);
 	FReflectionHandlers::RegisterHandlers(HandlerRegistry);
-	FGasHandlers::RegisterHandlers(HandlerRegistry);
 	FGameplayHandlers::RegisterHandlers(HandlerRegistry);
 	FDialogHandlers::RegisterHandlers(HandlerRegistry);
 	FMaterialHandlers::RegisterHandlers(HandlerRegistry);
-	FAnimationHandlers::RegisterHandlers(HandlerRegistry);
-	FAudioHandlers::RegisterHandlers(HandlerRegistry);
 	FWidgetHandlers::RegisterHandlers(HandlerRegistry);
 	FFoliageHandlers::RegisterHandlers(HandlerRegistry);
-	FLandscapeHandlers::RegisterHandlers(HandlerRegistry);
 	FNetworkingHandlers::RegisterHandlers(HandlerRegistry);
 	FNiagaraHandlers::RegisterHandlers(HandlerRegistry);
-	FPCGHandlers::RegisterHandlers(HandlerRegistry);
 	FSequencerHandlers::RegisterHandlers(HandlerRegistry);
 	FSplineHandlers::RegisterHandlers(HandlerRegistry);
 	FPhysicsHandlers::RegisterHandlers(HandlerRegistry);
-	FDemoHandlers::RegisterHandlers(HandlerRegistry);
 	FProjectHandlers::RegisterHandlers(HandlerRegistry);
 	FStateTreeHandlers::RegisterHandlers(HandlerRegistry);
-	FChooserHandlers::RegisterHandlers(HandlerRegistry);
-	FEpicHandlers::RegisterHandlers(HandlerRegistry);
-	FFabHandlers::RegisterHandlers(HandlerRegistry);
 	FLockHandlers::RegisterHandlers(HandlerRegistry);
 	FDiffHandlers::RegisterHandlers(HandlerRegistry);
 }
