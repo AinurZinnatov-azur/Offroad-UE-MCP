@@ -544,18 +544,14 @@ TSharedPtr<FJsonValue> FWidgetHandlers::ExtractWidgetSubtree(const TSharedPtr<FJ
 	}
 
 	// WidgetVariableNameToGuidMap keeps external references stable when a
-	// widget variable is later renamed. It landed in 5.5, so gate on the
-	// shared macro rather than an ad-hoc version expression.
-#if UE_MCP_HAS_5_5_API
+	// widget variable is later renamed. Its presence is detected at compile
+	// time via MCPWidgetGuidMap (WidgetHandlers.h) rather than assumed from an
+	// engine version window, since the map is editor-only data whose presence
+	// has moved around across engine versions.
 	for (const FExtractedWidgetPlanEntry& Entry : Plan)
 	{
-		const FName WidgetName(*Entry.DestinationName);
-		if (!Destination->WidgetVariableNameToGuidMap.Contains(WidgetName))
-		{
-			Destination->WidgetVariableNameToGuidMap.Add(WidgetName, FGuid::NewGuid());
-		}
+		MCPWidgetGuidMap::Register(Destination, FName(*Entry.DestinationName));
 	}
-#endif
 
 	FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Destination);
 	FKismetEditorUtilities::CompileBlueprint(Destination);

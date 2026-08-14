@@ -37,6 +37,8 @@ public class UE_MCP_Bridge : ModuleRules
 				"BlueprintEditorLibrary",
 				"BlueprintGraph",
 				"Blutility",
+				"BSPUtils",
+				"ClothingSystemRuntimeCommon",
 				"ContentBrowser",
 				"DataValidation",
 				"EditorScriptingUtilities",

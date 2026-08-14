@@ -34,9 +34,10 @@ private:
 	static TSharedPtr<FJsonValue> GetCompiledHLSL(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> ListSystemParameters(const TSharedPtr<FJsonObject>& Params);
 
-	// v0.7.14 - module inputs, static switches, HLSL modules
-	static TSharedPtr<FJsonValue> ListModuleInputs(const TSharedPtr<FJsonObject>& Params);
-	static TSharedPtr<FJsonValue> SetModuleInput(const TSharedPtr<FJsonObject>& Params);
+	// v0.7.14 - static switches, HLSL modules
+	// ListModuleInputs / SetModuleInput removed: both depended on
+	// FNiagaraStackGraphUtilities::GetStackFunctionInputs, which is not
+	// NIAGARAEDITOR_API-exported in UE 5.5.1 (see NiagaraHandlers.cpp).
 	// Add a stock /Niagara/Modules script to an emitter's stack context.
 	static TSharedPtr<FJsonValue> AddModule(const TSharedPtr<FJsonObject>& Params);
 	// Remove an emitter handle from a system (CRUD delete).

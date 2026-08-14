@@ -3,6 +3,90 @@
 #include "CoreMinimal.h"
 #include "Dom/JsonValue.h"
 #include "Dom/JsonObject.h"
+#include "Misc/Guid.h"
+#include "Components/Widget.h"
+#include <type_traits>
+
+// ── Widget variable GUID metadata (#728, #799) ───────────────────────────────
+// UWidgetBlueprint keeps a WidgetVariableNameToGuidMap so external references
+// survive a widget rename. The WidgetBlueprintCompiler checks it both ways:
+// every widget variable must own a GUID, and every GUID must still name a live
+// variable. Registering an entry without ever dropping it leaves the map
+// pointing at names nothing answers to, and the next compile of that asset
+// raises "Variable [X] was deleted but still has a GUID referenced by
+// WidgetBlueprint [Y]" and keeps raising it on every later compile.
+//
+// The map is editor-only data whose presence has moved around across engine
+// versions, so it is detected at compile time here rather than tracked with a
+// hand-maintained version window.
+namespace MCPWidgetGuidMap
+{
+	template <typename T, typename = void>
+	struct THasMap : std::false_type {};
+
+	template <typename T>
+	struct THasMap<T, std::void_t<decltype(T::WidgetVariableNameToGuidMap)>> : std::true_type {};
+
+	/** Give a widget/animation variable a GUID entry when it has none. */
+	template <typename TWidgetBP>
+	void Register(TWidgetBP* WidgetBP, const FName& VariableName)
+	{
+		if constexpr (THasMap<TWidgetBP>::value)
+		{
+			if (WidgetBP && !VariableName.IsNone() && !WidgetBP->WidgetVariableNameToGuidMap.Contains(VariableName))
+			{
+				WidgetBP->WidgetVariableNameToGuidMap.Add(VariableName, FGuid::NewGuid());
+			}
+		}
+	}
+
+	/**
+	 * Drop every entry whose name no longer resolves to a widget in the tree,
+	 * an animation, or a blueprint variable. Returns how many were dropped.
+	 * This is the set the compiler builds when it validates the map, so an
+	 * entry outside it is dead metadata by definition.
+	 */
+	template <typename TWidgetBP>
+	int32 PruneStale(TWidgetBP* WidgetBP)
+	{
+		if constexpr (THasMap<TWidgetBP>::value)
+		{
+			if (!WidgetBP) return 0;
+
+			TSet<FName> Live;
+			if (WidgetBP->WidgetTree)
+			{
+				WidgetBP->WidgetTree->ForEachWidget([&Live](UWidget* Widget)
+				{
+					if (Widget) Live.Add(Widget->GetFName());
+				});
+			}
+			for (const auto& Animation : WidgetBP->Animations)
+			{
+				if (Animation) Live.Add(Animation->GetFName());
+			}
+			for (const auto& Variable : WidgetBP->NewVariables)
+			{
+				Live.Add(Variable.VarName);
+			}
+
+			TArray<FName> Stale;
+			for (const auto& Entry : WidgetBP->WidgetVariableNameToGuidMap)
+			{
+				if (!Live.Contains(Entry.Key)) Stale.Add(Entry.Key);
+			}
+			for (const FName& Name : Stale)
+			{
+				WidgetBP->WidgetVariableNameToGuidMap.Remove(Name);
+			}
+			return Stale.Num();
+		}
+		else
+		{
+			return 0;
+		}
+	}
+}
 
 class FWidgetHandlers
 {

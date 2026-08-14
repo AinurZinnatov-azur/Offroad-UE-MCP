@@ -2,6 +2,7 @@
 #include "HandlerRegistry.h"
 #include "HandlerUtils.h"
 #include "VolumeHelpers_Internal.h"
+#include <type_traits>
 #include "EditorScriptingUtilities/Public/EditorLevelLibrary.h"
 #include "ScopedTransaction.h"
 #include "Editor.h"
@@ -2821,6 +2822,46 @@ TSharedPtr<FJsonValue> FLevelHandlers::RemoveInstance(const TSharedPtr<FJsonObje
 	return MCPResult(Result);
 }
 
+namespace MCPNaniteSettings
+{
+	// UStaticMesh grew a GetNaniteSettings()/SetNaniteSettings() accessor pair
+	// on some engines; on others (this Azur 5.5.1 fork included) NaniteSettings
+	// is a plain public UPROPERTY member and no accessors exist at all. Detect
+	// the accessors at compile time instead of assuming a version window, so
+	// this keeps working whichever shape the engine in use has.
+	template <typename T, typename = void>
+	struct THasAccessors : std::false_type {};
+
+	template <typename T>
+	struct THasAccessors<T, std::void_t<decltype(std::declval<T&>().GetNaniteSettings())>> : std::true_type {};
+
+	template <typename TStaticMesh>
+	FMeshNaniteSettings Get(TStaticMesh* Mesh)
+	{
+		if constexpr (THasAccessors<TStaticMesh>::value)
+		{
+			return Mesh->GetNaniteSettings();
+		}
+		else
+		{
+			return Mesh->NaniteSettings;
+		}
+	}
+
+	template <typename TStaticMesh>
+	void Set(TStaticMesh* Mesh, const FMeshNaniteSettings& Settings)
+	{
+		if constexpr (THasAccessors<TStaticMesh>::value)
+		{
+			Mesh->SetNaniteSettings(Settings);
+		}
+		else
+		{
+			Mesh->NaniteSettings = Settings;
+		}
+	}
+}
+
 // #696: enable + force-build Nanite on a UStaticMesh asset.
 TSharedPtr<FJsonValue> FLevelHandlers::SetNaniteSettings(const TSharedPtr<FJsonObject>& Params)
 {
@@ -2831,15 +2872,16 @@ TSharedPtr<FJsonValue> FLevelHandlers::SetNaniteSettings(const TSharedPtr<FJsonO
 
 	const bool bEnabled = OptionalBool(Params, TEXT("enabled"), true);
 	Mesh->Modify();
-	// Use the accessor pair (GetNaniteSettings/SetNaniteSettings) - direct
-	// member access to NaniteSettings is deprecated in 5.7+.
-	FMeshNaniteSettings Settings = Mesh->GetNaniteSettings();
+	// Read/write NaniteSettings through MCPNaniteSettings::Get/Set, which picks
+	// the accessor pair or the direct member depending on what this engine
+	// actually exposes (see MCPNaniteSettings above).
+	FMeshNaniteSettings Settings = MCPNaniteSettings::Get(Mesh);
 	Settings.bEnabled = bEnabled;
 	if (Params->HasField(TEXT("positionPrecision")))
 	{
 		Settings.PositionPrecision = OptionalInt(Params, TEXT("positionPrecision"), Settings.PositionPrecision);
 	}
-	Mesh->SetNaniteSettings(Settings);
+	MCPNaniteSettings::Set(Mesh, Settings);
 
 	// Force a rebuild so the Nanite data is generated immediately rather than
 	// on next cook. Build() is the editor's explicit rebuild entry point.
@@ -2850,8 +2892,9 @@ TSharedPtr<FJsonValue> FLevelHandlers::SetNaniteSettings(const TSharedPtr<FJsonO
 	auto Result = MCPSuccess();
 	MCPSetUpdated(Result);
 	Result->SetStringField(TEXT("assetPath"), Mesh->GetPathName());
-	Result->SetBoolField(TEXT("naniteEnabled"), Mesh->GetNaniteSettings().bEnabled != 0);
-	Result->SetNumberField(TEXT("positionPrecision"), Mesh->GetNaniteSettings().PositionPrecision);
+	const FMeshNaniteSettings UpdatedSettings = MCPNaniteSettings::Get(Mesh);
+	Result->SetBoolField(TEXT("naniteEnabled"), UpdatedSettings.bEnabled != 0);
+	Result->SetNumberField(TEXT("positionPrecision"), UpdatedSettings.PositionPrecision);
 	Result->SetBoolField(TEXT("saved"), bSaved);
 	return MCPResult(Result);
 #else
@@ -2866,7 +2909,7 @@ TSharedPtr<FJsonValue> FLevelHandlers::GetNaniteInfo(const TSharedPtr<FJsonObjec
 	if (auto Err = RequireStringAlt(Params, TEXT("assetPath"), TEXT("meshPath"), AssetPath)) return Err;
 	REQUIRE_ASSET(UStaticMesh, Mesh, AssetPath);
 
-	const FMeshNaniteSettings& Settings = Mesh->GetNaniteSettings();
+	const FMeshNaniteSettings Settings = MCPNaniteSettings::Get(Mesh);
 	auto Result = MCPSuccess();
 	Result->SetStringField(TEXT("assetPath"), Mesh->GetPathName());
 	Result->SetBoolField(TEXT("naniteEnabled"), Settings.bEnabled != 0);
