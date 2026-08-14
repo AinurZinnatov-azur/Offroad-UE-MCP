@@ -61,8 +61,6 @@
 #include "BSPOps.h"
 #include "Components/BrushComponent.h"
 #include "GameFramework/Volume.h"
-#include "PCGComponent.h"
-#include "PCGGraph.h"
 #include "Engine/BlockingVolume.h"
 #include "Engine/TriggerVolume.h"
 #include "Engine/PostProcessVolume.h"

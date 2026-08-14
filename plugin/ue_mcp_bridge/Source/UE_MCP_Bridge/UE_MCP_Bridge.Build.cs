@@ -32,26 +32,12 @@ public class UE_MCP_Bridge : ModuleRules
 				"AIModule",
 				"MessageLog",
 				"AnimGraph",
-				"AnimationEditor",
-				"AnimationModifiers",
 				"AssetRegistry",
 				"AssetTools",
-				"AudioEditor",
-				"AudioMixer",
-				"AudioExtensions",
-				"MetasoundEngine",
-				"MetasoundFrontend",
-				"MetasoundGraphCore",
-				"Synthesis",
-				"BSPUtils",
 				"BlueprintEditorLibrary",
 				"BlueprintGraph",
 				"Blutility",
-				"Chooser",
 				"ContentBrowser",
-				"ControlRig",
-				"ControlRigDeveloper",
-				"RigVMDeveloper",
 				"DataValidation",
 				"EditorScriptingUtilities",
 				"EditorStyle",
@@ -60,12 +46,7 @@ public class UE_MCP_Bridge : ModuleRules
 				"EnhancedInput",
 				"Foliage",
 				"GameProjectGeneration",
-				"GameplayAbilities",
-				"GameplayTasks",
 				"HTTP",
-				"IKRig",
-				"IKRigDeveloper",
-				"IKRigEditor",
 				"ImageWrapper",
 				"InputCore",
 				"Kismet",
@@ -81,11 +62,6 @@ public class UE_MCP_Bridge : ModuleRules
 				"NavigationSystem",
 				"Niagara",
 				"NiagaraEditor",
-				"PCG",
-				"PCGEditor",
-				"PoseSearch",
-				"PoseSearchEditor",
-				"PropertyBindingUtils",
 				"PropertyEditor",
 				"PythonScriptPlugin",
 				"Sequencer",
@@ -95,8 +71,6 @@ public class UE_MCP_Bridge : ModuleRules
 				"StateTreeModule",
 				"StateTreeEditorModule",
 				"StaticMeshDescription",
-				"ClothingSystemRuntimeCommon",
-				"ClothingSystemRuntimeInterface",
 				"SubobjectDataInterface",
 				"ToolMenus",
 				// The engine-status snapshot, in its own module so it can load
@@ -117,24 +91,6 @@ public class UE_MCP_Bridge : ModuleRules
 		if (Target.Platform == UnrealTargetPlatform.Win64)
 		{
 			PrivateDependencyModuleNames.Add("LiveCoding");
-		}
-
-		// Fab is Epic's marketplace plugin. It ships enabled by default on UE 5.8
-		// but is absent on older engines and can be disabled, so we do not hard
-		// depend on it: detect the plugin on disk and only then link its native
-		// import/cache API, guarding those code paths with WITH_FAB_PLUGIN. When
-		// absent, the Fab handlers still register and fall back to console-command
-		// paths (login/sync/clear) or return a clean "not available" error.
-		bool bFabPluginPresent = System.IO.Directory.Exists(
-			System.IO.Path.Combine(EngineDirectory, "Plugins", "Fab"));
-		if (bFabPluginPresent && Target.bBuildEditor)
-		{
-			PrivateDependencyModuleNames.Add("Fab");
-			PublicDefinitions.Add("WITH_FAB_PLUGIN=1");
-		}
-		else
-		{
-			PublicDefinitions.Add("WITH_FAB_PLUGIN=0");
 		}
 	}
 }

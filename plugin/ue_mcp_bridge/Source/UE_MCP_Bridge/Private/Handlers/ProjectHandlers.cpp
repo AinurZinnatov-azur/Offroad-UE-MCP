@@ -70,7 +70,7 @@ namespace
 
 		// Try "/Script/<Module>.<Name>" for common modules if a short name
 		// was provided.
-		static const TCHAR* CommonModules[] = { TEXT("Engine"), TEXT("CoreUObject"), TEXT("UMG"), TEXT("GameplayAbilities") };
+		static const TCHAR* CommonModules[] = { TEXT("Engine"), TEXT("CoreUObject"), TEXT("UMG") };
 		for (const TCHAR* Mod : CommonModules)
 		{
 			FString Candidate = FString::Printf(TEXT("/Script/%s.%s"), Mod, *InClass);

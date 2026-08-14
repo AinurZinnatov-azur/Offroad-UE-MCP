@@ -28,8 +28,6 @@
 #include "Builders/CubeBuilder.h"
 #include "BSPOps.h"
 #include "Components/BrushComponent.h"
-#include "PCGComponent.h"
-#include "PCGGraph.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 
@@ -171,26 +169,6 @@ TSharedPtr<FJsonValue> FLevelHandlers::SpawnVolume(const TSharedPtr<FJsonObject>
 	Result->SetStringField(TEXT("actorLabel"), FinalLabel);
 	Result->SetStringField(TEXT("actorName"), NewVolume->GetName());
 	Result->SetStringField(TEXT("volumeType"), VolumeType);
-
-	// #238: when spawning a PCGVolume, accept and bind a graphPath so callers
-	// don't have to make a follow-up set_actor_property call.
-	FString GraphPath;
-	if (Params->TryGetStringField(TEXT("graphPath"), GraphPath) && !GraphPath.IsEmpty())
-	{
-		if (UPCGComponent* PCGComp = NewVolume->FindComponentByClass<UPCGComponent>())
-		{
-			if (UPCGGraph* Graph = LoadObject<UPCGGraph>(nullptr, *GraphPath))
-			{
-				PCGComp->SetGraph(Graph);
-				Result->SetStringField(TEXT("graphPath"), GraphPath);
-				Result->SetStringField(TEXT("graphName"), Graph->GetName());
-			}
-			else
-			{
-				Result->SetStringField(TEXT("warning"), FString::Printf(TEXT("PCGGraph not found: %s - volume spawned without graph"), *GraphPath));
-			}
-		}
-	}
 
 	TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
 	Payload->SetStringField(TEXT("actorLabel"), FinalLabel);
