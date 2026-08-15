@@ -1506,7 +1506,7 @@ TSharedPtr<FJsonValue> FNiagaraHandlers::AddModule(const TSharedPtr<FJsonObject>
 	Res->SetStringField(TEXT("moduleScript"), ModulePath);
 	Res->SetStringField(TEXT("moduleName"), NewModule->GetFunctionName());
 	Res->SetNumberField(TEXT("targetIndex"), TargetIndex);
-	Res->SetStringField(TEXT("note"), TEXT("Module node added and wired into the parameter map. Set its inputs with set_niagara_module_input."));
+	Res->SetStringField(TEXT("note"), TEXT("Module node added and wired into the parameter map. Set its inputs in the Niagara editor."));
 	return MCPResult(Res);
 }
 
@@ -1935,7 +1935,7 @@ TSharedPtr<FJsonValue> FNiagaraHandlers::CreateScratchModule(const TSharedPtr<FJ
 	Res->SetStringField(TEXT("name"), Name);
 	Res->SetNumberField(TEXT("requestedInputs"), InputCount);
 	Res->SetNumberField(TEXT("requestedOutputs"), OutputCount);
-	Res->SetStringField(TEXT("note"), TEXT("Empty scratch module created. Open in Niagara editor to add logic, or use set_niagara_module_input to configure."));
+	Res->SetStringField(TEXT("note"), TEXT("Empty scratch module created. Open in Niagara editor to add logic and configure its inputs."));
 	MCPSetDeleteAssetRollback(Res, Script->GetPathName());
 	return MCPResult(Res);
 }

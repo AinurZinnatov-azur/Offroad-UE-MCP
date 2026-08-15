@@ -32,15 +32,12 @@ function categoryList(): string {
     }
   }
   if (line) lines.push(line);
-  return lines.join("\n").replace(
-    /\bepic\b(?![\w-])/,
-    "epic (830 wrapped Unreal 5.8 tools; UE 5.8+)",
-  );
+  return lines.join("\n");
 }
 
 const CATEGORIES = categoryList();
 
-export const SERVER_INSTRUCTIONS = `UE-MCP: Unreal Engine editor bridge (C++ plugin) - ${CATEGORY_COUNT} category tools covering ${ACTION_COUNT} actions, plus 830 official Unreal 5.8 tools wrapped in-process (UE 5.8+; see the epic category).
+export const SERVER_INSTRUCTIONS = `UE-MCP: Unreal Engine editor bridge (C++ plugin) - ${CATEGORY_COUNT} category tools covering ${ACTION_COUNT} actions.
 
 Every tool takes an "action" parameter that selects the operation. Call project(action="get_status") first.
 
@@ -50,8 +47,6 @@ Every tool takes an "action" parameter that selects the operation. Call project(
 3. level(action="get_outliner") - see what's in the current level
 4. asset(action="list") - browse project assets
 5. reflection(action="reflect_class", className="StaticMeshActor") - understand any UE class
-6. demo(action="step", stepIndex=1) through 19 - run the Neon Shrine demo to see the bridge in action
-7. demo(action="cleanup") - clean up after the demo
 
 ═══ TOOLS ═══
 
@@ -65,7 +60,6 @@ ${CATEGORIES}.
 • asset(action="search", query="/Game/Characters/*") accepts wildcards.
 • For BP scripting: blueprint(action="search_node_types") → blueprint(action="add_node") → blueprint(action="connect_pins").
 • editor(action="execute_python") is the escape hatch for any Unreal Python API call.
-• Animation tools need a skeleton path - use animation(action="list_skeletal_meshes") to find it.
 • Editor lifecycle: editor(action="stop_editor") / editor(action="start_editor") / editor(action="restart_editor") manage the UE process. editor(action="build_project") builds the project C++ code (stop the editor first).
 • editor(action="hot_reload") triggers Live Coding compilation without restarting the editor.
 • editor(action="focus_on_actor", actorLabel="MyActor") snaps the viewport to any actor.

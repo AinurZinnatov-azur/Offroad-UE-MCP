@@ -235,17 +235,6 @@ function defaultFlows(): Record<string, unknown> {
     rotation: { pitch: -15, yaw: 30 },
   });
 
-  // Neon Shrine - wraps the C++ demo handlers (demo.step / demo.cleanup /
-  // demo.go_home). These ship with the bridge so every project gets the
-  // flow surface for free.
-  const neonShrineSteps: Record<string, unknown> = {};
-  for (let i = 1; i <= 19; i++) {
-    neonShrineSteps[String(i)] = {
-      task: "demo.step",
-      options: { stepIndex: i },
-    };
-  }
-
   // ── texture_bomb (#491) ────────────────────────────────────────────
   // Reusable MaterialFunction that breaks visible tiling on any tiled
   // texture by quantising UVs into cells and applying a per-cell
@@ -388,19 +377,6 @@ function defaultFlows(): Record<string, unknown> {
         "any material that uses a tiled albedo. CellDensity input controls the cell " +
         "frequency. Lives at /Game/Materials/Functions/MF_TextureBomb.",
       steps: tbombSteps,
-    },
-    neon_shrine: {
-      description:
-        "Build the full Neon Shrine demo scene end-to-end (19 steps). Driven by the " +
-        "demo.step handler shipped with the bridge plugin. Leaves the editor on " +
-        "/Game/Demo/DemoLevel; run neon_shrine_cleanup to wipe it.",
-      steps: neonShrineSteps,
-    },
-    neon_shrine_cleanup: {
-      description:
-        "Wipe the Neon Shrine demo content. Switches the editor to /Game/MCP_Home " +
-        "first so you don't get stranded on Untitled.",
-      steps: { 1: { task: "demo.cleanup" } },
     },
   };
 }

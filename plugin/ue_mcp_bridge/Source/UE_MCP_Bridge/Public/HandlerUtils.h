@@ -22,8 +22,13 @@
 
 // True on UE 5.5+ (and any future 6.x). Used to gate APIs introduced in 5.5
 // that don't exist in 5.4: StateTreeEditingSubsystem, FExpressionInputIterator,
-// AActor::Get/SetNetUpdateFrequency, UWidgetBlueprint::WidgetVariableNameToGuidMap,
-// UPCGEditorGraphNodeBase, UIKRetargeterController::AssignIKRigToAllOps, etc.
+// AActor::Get/SetNetUpdateFrequency, UIKRetargeterController::AssignIKRigToAllOps,
+// etc.
+//
+// It is a version test, not a presence test: an engine fork can ship 5.5 and
+// still lack a member this macro claims. UWidgetBlueprint::WidgetVariableNameToGuidMap
+// is exactly that case on Azur, so it is detected at compile time instead - see
+// MCPWidgetGuidMap in Handlers/WidgetHandlers.h.
 #define UE_MCP_HAS_5_5_API ((ENGINE_MAJOR_VERSION > 5) || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 5))
 
 // True on UE 5.6+ (and any future 6.x). The tier between 5.5 and 5.7, kept so
