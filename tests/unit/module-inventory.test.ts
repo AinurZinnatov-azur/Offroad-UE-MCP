@@ -46,16 +46,12 @@ const PER_SESSION: Record<string, string> = {
   "requested-port.ts": "Publishes one project's resolved port pin into that project's own Saved directory.",
   "deployer.ts": "Attaches and deploys the bridge into one project.",
   "plugin-freshness.ts": "Compares deployed against compiled inside one project.",
-  "epic-cache.ts": "Catalog cache keyed by project directory.",
-  "epic-enrich.ts": "Enriches one session's graph from that editor's catalog.",
   "locking.ts": "The lock registry lives in the addressed editor's bridge, under that session's owner id.",
   "index.ts": "Builds the registry and dispatches each call into the editor it addressed.",
   "workaround-tracker.ts": "The workaround stack is partitioned per session (feeds project(execute_python_report), #704).",
-  "mcp-client-config.ts": "Writes the project positionals a server is started with.",
   "doctor.ts": "Reports every project the configured invocation names.",
   "build-cli.ts": "Builds one project, chosen with --editor.",
   "context-cli.ts": "Writes one project's context strategy, chosen with --editor.",
-  "skills.ts": "Installs and removes agent skills inside one project directory.",
 
   "flow/context.ts": "Carries the session a flow step runs in.",
   "flow/flow-tool.ts": "Resolves the registry and config of the addressed editor.",
@@ -71,7 +67,6 @@ const PER_SESSION: Record<string, string> = {
 
   "plugin/loader.ts": "Loads each project's plugins into that session's graph.",
   "plugin/resolver.ts": "Resolves packages from one project's node_modules.",
-  "plugin/native-deploy.ts": "Deploys a native module into one project.",
   "plugin/plugin-config-store.ts": "Reads and writes one project's config layers.",
   "plugin/bridge-api.ts": "Reads the bridge ABI version deployed in one project.",
 };
@@ -146,7 +141,7 @@ describe("module inventory", () => {
     // network layer (see 2026-08-14-ue-mcp-integration-design.md), so this
     // floor is lower than upstream's - it is a sanity check that the walk
     // found a real module set, not an exact historical count.
-    expect(modules.length).toBeGreaterThan(80);
+    expect(modules.length).toBeGreaterThan(70);
     expect(modules).toContain("index.ts");
     expect(modules).toContain("tools/asset.ts");
   });

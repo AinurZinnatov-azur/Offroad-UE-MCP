@@ -1,10 +1,10 @@
 /**
  * Per-session tool graphs (#817, plan items 4.1 and 4.2).
  *
- * The defect these cover: enrichment mutates ToolDefs in place, so while every
- * editor shared one graph, a toolset present in one project's engine appeared
- * on every editor, and a call to it in a project that does not have it reached
- * that project's bridge instead of being refused.
+ * The defect these cover: injection mutates ToolDefs in place, so while every
+ * editor shared one graph, a plugin present in one project appeared on every
+ * editor, and a call to it in a project that does not have it reached that
+ * project's bridge instead of being refused.
  */
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -16,7 +16,6 @@ import {
   explainMissingAction,
   type SessionSurface,
 } from "../../src/session-surface.js";
-import { enrichToolsWithEpicCatalog, type EpicCatalog } from "../../src/epic-enrich.js";
 import { ALL_TOOLS } from "../../src/tools.js";
 
 function graph(): ToolDef[] {
@@ -40,15 +39,10 @@ function surfaceOf(name: string, tools: ToolDef[], disabled: string[] = []): Ses
   };
 }
 
-function catalogWith(toolset: string, toolName: string): EpicCatalog {
-  return {
-    toolsets: [
-      {
-        name: toolset,
-        tools: [{ name: `${toolset}.${toolName}`, description: `Does ${toolName}` }],
-      },
-    ],
-  } as EpicCatalog;
+function injectAction(tools: ToolDef[], category: string, action: string): void {
+  const tool = tools.find((t) => t.name === category);
+  if (!tool) throw new Error(`no ${category} category in the graph`);
+  tool.actions[action] = bp(`Injected ${action}`, `${category}_${action}`);
 }
 
 describe("cloneToolGraph", () => {
@@ -96,33 +90,29 @@ describe("cloneToolGraph", () => {
   });
 });
 
-describe("per-session Epic enrichment", () => {
-  it("keeps one project's toolset off the other project's graph", () => {
-    // The real graph, because routing sends a toolset to a named category and
-    // falls back to the `epic` umbrella, neither of which a synthetic graph has.
+describe("per-session injection", () => {
+  it("keeps one project's injected action off the other project's graph", () => {
+    // The real graph, because a category has to exist for an action to land in it.
     const a = baseGraphFor(ALL_TOOLS);
     const b = baseGraphFor(ALL_TOOLS);
 
-    enrichToolsWithEpicCatalog(a, catalogWith("Niagara", "spawn"), {});
-    enrichToolsWithEpicCatalog(b, catalogWith("Landscape", "sculpt"), {});
+    injectAction(a, "niagara", "spawn_from_plugin");
+    injectAction(b, "level", "sculpt_from_plugin");
 
-    const epicActionsIn = (g: ToolDef[]) =>
-      g.flatMap((t) => Object.keys(t.actions)).filter((k) => k.startsWith("epic_"));
+    const actionsIn = (g: ToolDef[]) => g.flatMap((t) => Object.keys(t.actions));
 
-    const aEpic = epicActionsIn(a);
-    const bEpic = epicActionsIn(b);
-    expect(aEpic.length).toBeGreaterThan(0);
-    expect(bEpic.length).toBeGreaterThan(0);
-    expect(aEpic.some((k) => k.includes("spawn"))).toBe(true);
-    expect(aEpic.some((k) => k.includes("sculpt"))).toBe(false);
-    expect(bEpic.some((k) => k.includes("sculpt"))).toBe(true);
-    expect(bEpic.some((k) => k.includes("spawn"))).toBe(false);
+    const aActions = actionsIn(a);
+    const bActions = actionsIn(b);
+    expect(aActions).toContain("spawn_from_plugin");
+    expect(aActions).not.toContain("sculpt_from_plugin");
+    expect(bActions).toContain("sculpt_from_plugin");
+    expect(bActions).not.toContain("spawn_from_plugin");
   });
 
   it("leaves the pristine declaration untouched", () => {
     const before = ALL_TOOLS.map((t) => Object.keys(t.actions).length);
     const session = baseGraphFor(ALL_TOOLS);
-    enrichToolsWithEpicCatalog(session, catalogWith("Niagara", "spawn"), {});
+    injectAction(session, "niagara", "spawn_from_plugin");
     const after = ALL_TOOLS.map((t) => Object.keys(t.actions).length);
     expect(after).toEqual(before);
   });

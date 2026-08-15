@@ -34,7 +34,7 @@ describe("write gating beyond one editor", () => {
   });
 
   it("refuses an unclassifiable call rather than guessing it is a read", () => {
-    const refusal = refuseUntargetedCall({ taskName: "epic.call_tool", ...TWO });
+    const refusal = refuseUntargetedCall({ taskName: "editor.invoke_object_function", ...TWO });
     expect(refusal).toContain("does whatever its parameters say");
   });
 

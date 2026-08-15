@@ -136,7 +136,7 @@ describe("ProjectContext config loading", () => {
     // Global config sets a personal default and a key the project omits.
     fs.writeFileSync(
       globalCfg,
-      yaml.dump({ "ue-mcp": { context: { strategy: "micro" }, nativeTools: { enabled: false } } }),
+      yaml.dump({ "ue-mcp": { context: { strategy: "micro" }, contentRoots: ["/Global/"] } }),
     );
     fs.writeFileSync(
       path.join(projectDir, "ue-mcp.yml"),
@@ -149,7 +149,7 @@ describe("ProjectContext config loading", () => {
     // Project overrides the global default...
     expect(ctx.config.context?.strategy).toBe("full");
     // ...but a key only the global layer sets still shows through.
-    expect(ctx.config.nativeTools?.enabled).toBe(false);
+    expect(ctx.config.contentRoots).toEqual(["/Global/"]);
   });
 });
 

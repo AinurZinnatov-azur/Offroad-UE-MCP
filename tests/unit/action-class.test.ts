@@ -40,7 +40,10 @@ describe("action classification", () => {
 
   it("covers the whole surface and finds real mutations in it", () => {
     const all = nativeActions();
-    expect(all.length).toBeGreaterThan(700);
+    // Azur fork: 13 category tools instead of upstream's 24, so this floor
+    // is lower. It is a sanity check that the surface was enumerated, not
+    // an exact historical count.
+    expect(all.length).toBeGreaterThan(500);
     const mutating = all.filter((a) => classifyActionClass(a.tool, a.action).class === "mutate");
     // The surface is majority write-shaped. A classifier that suddenly calls
     // most of it `read` has broken, not improved.
@@ -73,13 +76,13 @@ describe("action classification", () => {
   });
 
   it("treats an arbitrary payload as unknown, and gates it like a mutation", () => {
-    for (const key of ["epic.call_tool", "editor.invoke_object_function"]) {
+    for (const key of ["editor.invoke_object_function", "editor.invoke_static_function"]) {
       const cls = classifyTaskClass(key);
       expect(cls.class, key).toBe("unknown");
       expect(requiresExplicitEditor(cls.class)).toBe(true);
     }
     // `unknown` is a declared answer, not a fall-through.
-    expect(classifyTaskClass("epic.call_tool").source).toBe("override");
+    expect(classifyTaskClass("editor.invoke_object_function").source).toBe("override");
   });
 
   it("lets plain reads through", () => {
@@ -96,12 +99,11 @@ describe("action classification", () => {
     expect(classifyActionClass("project", "live_coding_status").class).toBe("read");
   });
 
-  it("defaults an unrecognised epic_* action to read, and only that", () => {
-    const epicDefault = classifyActionClass("gas", "epic_some_tool_nobody_baked");
-    expect(epicDefault).toEqual({ class: "read", source: "epic-default" });
-    // A wrapped tool whose name says it writes is still a mutation.
-    expect(classifyActionClass("gas", "epic_gas_toolset_create_attribute_set").class).toBe("mutate");
-    // A non-epic action nobody classified stays unknown and stays gated.
+  it("leaves an action nobody classified unknown, and gates it", () => {
+    // Azur fork: upstream defaulted unrecognised epic_* actions to read,
+    // because Epic's catalog was injected at runtime and no build-time guard
+    // could enumerate it. That surface is gone, so there is no default left:
+    // anything the lexicon cannot read stays unknown and stays gated.
     const stranger = classifyActionClass("someplugin", "frobnicate_widget");
     expect(stranger).toEqual({ class: "unknown", source: "unresolved" });
     expect(requiresExplicitEditor(stranger.class)).toBe(true);

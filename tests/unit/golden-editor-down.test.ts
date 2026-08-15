@@ -110,18 +110,14 @@ describe("golden baseline: single editor, editor down", () => {
     expect(unsortedEnrichedActions(committed)).toEqual([]);
   });
 
-  it("records the same bytes from a catalog enumerated in a different order", () => {
-    // What an editor restart does to the recording, without a second editor:
-    // the same actions, handed back in another sequence. The baseline is only
-    // stable across sessions if that lands on identical bytes.
-    const permuted = permuteEnrichedActions(recording.surface, 20250817);
-    expect(
-      serializeGolden(permuted),
-      "the permutation changed nothing, so this proves nothing",
-    ).not.toBe(serialized);
-    canonicalizeActionOrder(permuted);
-    expect(serializeGolden(permuted)).toBe(serialized);
-  });
+  /*
+   * Azur fork: the "same catalog, different order" test is gone with the
+   * feature it guarded. Enrichment-injected actions were Epic toolset
+   * wrappers (ENRICHED_ACTION_PREFIX = "epic_"), and that surface was
+   * removed, so a permutation of the injected run is now always a no-op and
+   * the test asserted its own vacuity. The canonicalisation helpers stay:
+   * the recorder still calls them, and they cost nothing on an empty run.
+   */
 
   it("matches the committed baseline", () => {
     const baseline = readGoldenBaseline("editor-down");

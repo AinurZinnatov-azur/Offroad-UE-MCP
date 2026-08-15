@@ -64,12 +64,6 @@ describe("EXCLUDED_PATHS", () => {
     }
   });
 
-  it("excludes the harvested catalog snapshot by exact path only", () => {
-    expect(isExcluded("assets/epic-catalog.snapshot.json")).toBe(true);
-    expect(isExcluded("assets/epic-catalog.snapshot.json.bak")).toBe(false);
-    expect(isExcluded("assets/other.json")).toBe(false);
-  });
-
   it("excludes the superseded bridge copy but never the real plugin source", () => {
     expect(isExcluded("tests/ue_mcp/Content/Python/ue_mcp_bridge/Source/x.cpp")).toBe(true);
     expect(isExcluded("plugin/ue_mcp_bridge/Source/UE_MCP_Bridge/Private/HandlerUtils.h")).toBe(false);
@@ -78,7 +72,7 @@ describe("EXCLUDED_PATHS", () => {
   });
 
   it("matches paths written with backslashes", () => {
-    expect(isExcluded("assets\\epic-catalog.snapshot.json")).toBe(true);
+    expect(isExcluded("tests\\ue_mcp\\Content\\Python\\ue_mcp_bridge\\Source\\x.cpp")).toBe(true);
   });
 });
 
@@ -90,8 +84,10 @@ describe("the tracked tree", () => {
   it("scans the files this repo authors", () => {
     const files = trackedFiles(REPO_ROOT);
     expect(files).toContain("CLAUDE.md");
-    expect(files).toContain("src/epic-enrich.ts");
-    expect(files.length).toBeGreaterThan(400);
+    expect(files).toContain("src/index.ts");
+    // Azur fork: the trim removed files, so this floor is lower than
+    // upstream's. It is a sanity check that the walk found the tree at all.
+    expect(files.length).toBeGreaterThan(350);
   });
 });
 
