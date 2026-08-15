@@ -6,8 +6,7 @@ import { coerceAssetPathValue, normalizeUnrealAssetPath, splitAssetPath, PATH_FO
  *
  * Before this module every action invented its own spelling: some took
  * `assetPath`, some took `path`, the create actions took `name` +
- * `packagePath`, the injected `epic_*` actions wanted `widgetBlueprint`
- * nested inside `input`, and anything the shared schema did not declare was
+ * `packagePath`, and anything the shared schema did not declare was
  * stripped before dispatch. A caller could not tell from the schema which
  * spelling an action wanted, so agents probed the API until something stuck.
  *
@@ -17,8 +16,6 @@ import { coerceAssetPathValue, normalizeUnrealAssetPath, splitAssetPath, PATH_FO
  *     Utility asset). It is an Unreal package path: `/Game/UI/WBP_Example`.
  *   - `widgetName` is the canonical name for a widget inside the tree.
  *   - `parentWidgetName` is the canonical name for its parent panel.
- *   - `input` is the canonical envelope for `epic_*` tool arguments, and the
- *     canonical names above are folded into it when a wrapped tool needs them.
  *
  * Legacy and engine-side spellings keep working. They are declared in the
  * tool schema (so the transport cannot strip them) and folded into the

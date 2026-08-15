@@ -84,7 +84,7 @@ export async function searchTools(query: string, limit = 20): Promise<ToolSearch
   const terms = expandTerms(rawTerms);
 
   // The live graph, not the pristine declaration: discovery has to see the
-  // Epic and plugin actions the server actually advertises, and with one graph
+  // Plugin actions the server actually advertises, and with one graph
   // per editor session those are no longer the same objects (#817).
   const { getLiveToolGraph } = await import("./tools.js");
   const hitsByHandler = new Map<string, ToolSearchHit>();

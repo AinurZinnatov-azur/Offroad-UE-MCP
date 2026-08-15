@@ -48,9 +48,7 @@ import * as path from "node:path";
 import yaml from "js-yaml";
 
 import { ALL_TOOLS, setLiveToolGraph } from "./tools.js";
-import { enrichToolsWithEpicCatalog, type EpicCatalog } from "./epic-enrich.js";
 import { checkPluginFreshness } from "./plugin-freshness.js";
-import { saveCatalogCache, loadCatalogCache, loadBakedCatalog } from "./epic-cache.js";
 import {
   baseGraphFor,
   unionSurface,
@@ -198,9 +196,8 @@ async function main() {
   const bridge = primary.bridge;
 
   // ── Per-session surfaces ─────────────────────────────────────────
-  // Plugins and the Epic catalog are project-scoped: the `plugins:` list lives
-  // in each project's ue-mcp.yml and the catalog is whatever that project's
-  // editor reports. Both are built per session against a graph cloned from the
+  // Plugins are project-scoped: the `plugins:` list lives in each project's
+  // ue-mcp.yml. They are loaded per session against a graph cloned from the
   // pristine declaration, so a second editor never inherits the first one's
   // plugins or toolsets (#817). At one editor this is one clone enriched from
   // one project, which is what the server did before.
@@ -219,7 +216,7 @@ async function main() {
   const activeTools = primaryLoad.surface.tools;
 
   // ── Context-seeding strategy (full | lean | micro) ───────────────
-  // Applied AFTER plugin + Epic enrichment so lean/micro discovery covers the
+  // Applied AFTER plugin injection so lean/micro discovery covers the
   // injected actions too, and BEFORE the flow registry + MCP registration so
   // the gateway / catalog / describe surfaces are dispatchable and advertised.
   //   full  - every category tool advertised with its full action catalog
@@ -760,10 +757,9 @@ interface SessionLoad {
 }
 
 /**
- * Build one session's surface: clone the pristine graph, load that project's
- * plugins into the clone, then enrich the clone from that project's Epic
- * catalog. Nothing here touches another session's graph or the declaration
- * they were all cloned from.
+ * Build one session's surface: clone the pristine graph and load that
+ * project's plugins into the clone. Nothing here touches another session's
+ * graph or the declaration they were all cloned from.
  */
 async function buildSessionLoad(
   session: EditorSession,
@@ -788,63 +784,6 @@ async function buildSessionLoad(
     project.config.pluginConfig,
   );
   const tools = pluginLoad.tools;
-
-  // ── Epic 5.8 native toolset surfacing (best-effort, startup) ─────
-  // If this session's bridge is reachable now, pull Epic's live toolset
-  // catalog and inject each tool as a first-class action into the matching
-  // ue-mcp category (GAS tools into `gas`, Niagara into `niagara`, etc.).
-  // This must run before the flow registry and MCP tool registration so the
-  // injected actions are dispatchable and advertised. When the editor is not
-  // up yet, the `epic` gateway still works; a server restart picks up
-  // enrichment.
-  const nativeCfg = project.config.nativeTools ?? {};
-  if (nativeCfg.enabled === false) {
-    console.error(`[ue-mcp] ${label}Native Epic tools disabled via ue-mcp.yml (nativeTools.enabled=false); epic gateway still available`);
-  } else {
-    try {
-      // Source priority: live editor (most current, refreshes the cache) ->
-      // project cache (last-seen) -> baked snapshot shipped with the package
-      // (deterministic default so the surface appears on first cold startup
-      // and matches the generated docs). First available wins. The cache is
-      // already keyed by project directory, so each session reads and writes
-      // its own.
-      let catalog: EpicCatalog | null = null;
-      let source = "";
-      const bridge = session.bridge;
-      if (!bridge.isConnected) {
-        await bridge.connect(2000).catch(() => {});
-      }
-      if (bridge.isConnected) {
-        catalog = (await bridge.call("epic_list_toolsets", { includeSchemas: true }, 20000)) as EpicCatalog;
-        if (catalog?.toolsets?.length) {
-          saveCatalogCache(configDir, catalog, project.engineAssociation);
-          source = "live editor";
-        }
-      }
-      if (!catalog?.toolsets?.length) {
-        catalog = loadCatalogCache(configDir);
-        if (catalog?.toolsets?.length) source = "project cache";
-      }
-      if (!catalog?.toolsets?.length) {
-        catalog = loadBakedCatalog();
-        if (catalog?.toolsets?.length) source = "baked snapshot";
-      }
-      if (catalog?.toolsets?.length) {
-        const enriched = enrichToolsWithEpicCatalog(tools, catalog, {
-          excludeCategories: nativeCfg.exclude,
-        });
-        if (enriched.injected > 0) {
-          const summary = Object.entries(enriched.byCategory).map(([c, n]) => `${c}:${n}`).join(", ");
-          console.error(`[ue-mcp] ${label}Epic 5.8 toolsets (${source}): surfaced ${enriched.injected} tools (${summary})`);
-          if (enriched.createdCategories.length) {
-            console.error(`[ue-mcp] ${label}Epic-only categories added: ${enriched.createdCategories.join(", ")}`);
-          }
-        }
-      }
-    } catch (e) {
-      console.error(`[ue-mcp] ${label}Epic toolset enrichment skipped: ${e instanceof Error ? e.message : e}`);
-    }
-  }
 
   return {
     surface: {
@@ -925,7 +864,6 @@ function buildPluginWarningBlock(surfaces: SessionSurface[]): string {
     }
   }
   if (lines.length === 0) return "";
-  lines.push("Run plugins(action=\"describe\", name=\"<plugin>\") for the full record.");
   return lines.join("\n");
 }
 

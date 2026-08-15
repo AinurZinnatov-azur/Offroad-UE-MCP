@@ -59,8 +59,7 @@ export interface ToolContext {
    *  tool invocation until the user responds in their MCP client UI. When
    *  undefined, the connected client does not declare the elicitation
    *  capability - handlers that need a deterministic user signal MUST
-   *  refuse instead of degrading to an agent-mediated channel. Used by
-   *  feedback(submit) to gate every GitHub post on real user approval. */
+   *  refuse instead of degrading to an agent-mediated channel. */
   elicit?: ElicitFn;
   /**
    * Live progress for a long call, rendered by the MCP client while the tool
@@ -127,7 +126,7 @@ export interface ToolDef {
   /**
    * Build an independent copy of this tool (#817).
    *
-   * Epic enrichment and plugin injection mutate `actions`, `schema` and
+   * Plugin injection mutates `actions`, `schema` and
    * `description` in place, so two editors sharing one ToolDef share whatever
    * either of them was enriched with: a project with a toolset the other does
    * not have would advertise that toolset on both. Each session therefore
@@ -303,7 +302,7 @@ export interface CategoryOptions {
    *
    * It runs after the action is resolved and before the action's own
    * `mapParams`, so it also covers actions injected into the category after
-   * construction (Epic toolset wrappers, plugin native modules). Throwing
+   * construction (plugin native modules). Throwing
    * from here is how a category rejects a malformed or contradictory
    * parameter combination with a specific message.
    */
@@ -344,9 +343,9 @@ export function categoryTool(
       const action = params.action as string;
       const spec = actions[action];
       if (!spec) {
-        // Read the live keys, not the construction-time tuple: enrichment adds
-        // epic_* actions after the fact, and a stale list here sends an agent
-        // hunting for an action the tool actually has.
+        // Read the live keys, not the construction-time tuple: plugin
+        // injection adds actions after the fact, and a stale list here sends
+        // an agent hunting for an action the tool actually has.
         throw new McpError(ErrorCode.UNKNOWN_ACTION, `Unknown action '${action}'. Available: ${Object.keys(actions).join(", ")}`);
       }
       const normalized = options?.normalizeParams ? options.normalizeParams(params) : params;

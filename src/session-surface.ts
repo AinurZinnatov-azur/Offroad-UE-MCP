@@ -1,8 +1,8 @@
 /**
  * Per-session tool surface (#817, plan items 4.1 and 4.2).
  *
- * Plugin loading and Epic catalog enrichment are project-scoped facts: the
- * `plugins:` list lives in each project's `ue-mcp.yml`, and the Epic toolset
+ * Plugin loading is a project-scoped fact: the `plugins:` list lives in each
+ * project's `ue-mcp.yml`, and the loaded set
  * catalog is whatever that project's editor reports. Both used to run once
  * against one shared tool graph, so a second editor inherited the first one's
  * plugins and toolsets, and a call to an action the second project's engine
@@ -23,7 +23,7 @@ import type { PluginRecord } from "./plugin/loader.js";
 /** One editor's fully-built surface. */
 export interface SessionSurface {
   session: EditorSession;
-  /** This session's own graph: cloned, plugin-injected, Epic-enriched. */
+  /** This session's own graph: cloned and plugin-injected. */
   tools: ToolDef[];
   /** Categories this session's `ue-mcp.yml` disabled. */
   disabled: Set<string>;

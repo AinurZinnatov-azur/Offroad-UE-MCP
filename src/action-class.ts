@@ -43,7 +43,7 @@ import { MUTATE_PREFIXES, READ_PREFIXES } from "./locking.js";
 export type ActionClass = "read" | "mutate" | "unknown";
 
 /** Where a classification came from. `unresolved` is what the drift guard fails on. */
-export type ActionClassSource = "override" | "lexicon" | "epic-default" | "unresolved";
+export type ActionClassSource = "override" | "lexicon" | "unresolved";
 
 export interface ActionClassification {
   class: ActionClass;
@@ -81,10 +81,9 @@ const MUTATE_VERBS: ReadonlySet<string> = new Set<string>([
   "trigger", "emit", "send", "post", "publish", "upload", "convert", "promote",
   "mark", "dirty", "refresh", "trim", "crop", "resize", "rotate", "translate",
   "transform", "split", "merge", "patch", "seek", "mute", "unmute",
-  // Verbs the wrapped engine surface uses that no native action does. Every one
-  // of these names a tool that edits a graph, moves a control, drives the UI, or
-  // writes a file, and without them the Epic default below would let it through
-  // untargeted.
+  // Verbs that no native action name uses on its own. Every one of these names
+  // a tool that edits a graph, moves a control, drives the UI, or writes a
+  // file, and without them the classifier would leave it unresolved.
   "paste", "copy", "press", "type", "click", "drag", "hover", "scroll", "break",
   "arrange", "reposition", "layout", "commit", "zero", "tween", "key",
   "collapse", "expand", "change", "tag", "untag", "fix", "draw", "mirror",
@@ -126,7 +125,6 @@ const OVERRIDES: Readonly<Record<string, ActionClass>> = {
   "flow.plan": "read",
 
   // ── Arbitrary payload decides the effect ────────────────────────────
-  "epic.call_tool": "unknown",
   "editor.execute_python": "mutate",
   "project.execute_python_report": "mutate",
   "editor.execute_command": "mutate",
@@ -141,18 +139,11 @@ const OVERRIDES: Readonly<Record<string, ActionClass>> = {
   // Serializers: they render a graph as text or JSON and return it.
   "blueprint.export_nodes_t3d": "read",
   "material.export_graph": "read",
-  "pcg.export_graph": "read",
   // Reads the actor descriptors of an unloaded World Partition level. Nothing
   // is opened; `level.load` is the action that changes the open map.
   "level.load_actor_descs": "read",
   // Extracts a widget subtree as a description. `widget.author` writes one.
   "widget.extract_subtree": "read",
-  // Cache metadata about the Fab library, not a cache write.
-  "fab.cache_info": "read",
-  // Reads a mirror data table. "mirror" is a mutate verb because the wrapped
-  // engine surface uses it as one (mirror_selected_controls), and a mutate verb
-  // anywhere in the name wins, which is wrong for exactly this action.
-  "animation.read_mirror_data_table": "read",
   // Reads whose first segment is not a verb at all.
   "level.line_trace": "read",
   "level.nav_project_point": "read",
@@ -163,23 +154,15 @@ const OVERRIDES: Readonly<Record<string, ActionClass>> = {
   "editor.check_for_crashes": "read",
   "editor.search_log": "read",
   "project.live_coding_status": "read",
-  "feedback.route": "read",
-  "epic.status": "read",
-  "fab.status": "read",
 
   // ── Writes whose verb reads as a read ───────────────────────────────
-  // Drives the editor's preview: it plays an animation in a viewport.
-  "animation.preview_animation": "mutate",
   // Renders to a file on disk.
   "material.render_preview": "mutate",
   "asset.export": "mutate",
   "asset.export_texture": "mutate",
   "level.export_actor_fbx": "mutate",
-  "audio.extract_pcm": "mutate",
   // Rebuilds the full-text index in the editor's own database.
   "asset.reindex_fts": "mutate",
-  // Posts to a public issue tracker.
-  "feedback.submit": "mutate",
 };
 
 /** Split `category.action`, tolerating an action name that contains a dot. */
@@ -194,7 +177,7 @@ export function splitTaskName(taskName: string): { tool: string; action: string 
  *
  * Order: explicit override, then the verb lexicon over every underscore
  * segment (a mutate verb anywhere wins, because `metasound_add_node` adds a
- * node and `cue_get_graph` does not), then the Epic default, then unresolved.
+ * node and `cue_get_graph` does not), then unresolved.
  */
 export function classifyActionClass(tool: string, action: string): ActionClassification {
   const key = `${tool}.${action}`;
@@ -204,15 +187,6 @@ export function classifyActionClass(tool: string, action: string): ActionClassif
   const segments = action.toLowerCase().split(/[._]/).filter(Boolean);
   if (segments.some((s) => MUTATE_VERBS.has(s))) return { class: "mutate", source: "lexicon" };
   if (segments.some((s) => READ_VERBS.has(s))) return { class: "read", source: "lexicon" };
-
-  // Epic's wrapped engine tools are injected at runtime from a live catalog, so
-  // no build-time guard can enumerate them: enrichment can invent whole
-  // categories from a toolset this package has never seen. The surface is
-  // overwhelmingly read-shaped and a wrapped tool that writes almost always
-  // says so in its name, which the lexicon above already caught. Defaulting the
-  // remainder to `unknown` would make every unbaked Epic action a hard error
-  // for multi-editor users, so it defaults to `read` (plan 5.1).
-  if (action.startsWith("epic_")) return { class: "read", source: "epic-default" };
 
   return { class: "unknown", source: "unresolved" };
 }

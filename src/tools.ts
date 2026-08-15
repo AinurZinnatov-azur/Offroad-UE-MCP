@@ -40,7 +40,7 @@ export const ALL_TOOLS: ToolDef[] = [
 /**
  * The graph the running server actually advertises (#817).
  *
- * `ALL_TOOLS` is the pristine declaration. Plugin injection and Epic
+ * `ALL_TOOLS` is the pristine declaration. Plugin injection
  * enrichment used to mutate it in place, which is how `searchTools` and the
  * feedback router came to observe the enriched surface: same objects, same
  * module. With one graph per editor session that stops being true, so the

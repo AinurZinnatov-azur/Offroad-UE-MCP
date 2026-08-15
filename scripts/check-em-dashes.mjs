@@ -55,18 +55,10 @@ export const ALLOW_MARKER = "em-dash-allowed";
 /**
  * Paths this gate does not read, each with the reason it does not.
  *
- * `path` is matched as an exact file path or as a directory prefix. These are
- * the only two, and both are content the repo receives rather than writes.
+ * `path` is matched as an exact file path or as a directory prefix. This is
+ * content the repo receives rather than writes.
  */
 export const EXCLUDED_PATHS = [
-  {
-    path: "assets/epic-catalog.snapshot.json",
-    reason:
-      "Harvested snapshot of Epic's tool catalog. The em dashes are upstream prose we do " +
-      "not author; src/epic-enrich.ts strips them at load, which is what the sanitiser " +
-      "regex and its test exist for. Editing the snapshot to please a style rule would " +
-      "make it stop matching the engine it came from.",
-  },
   {
     path: "tests/ue_mcp/Content/Python/",
     reason:

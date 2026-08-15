@@ -17,15 +17,8 @@ export interface PluginInfo {
 export interface UeMcpConfig {
   /** Content roots to search by default (e.g. ["/Game/", "/GASP/", "/MyPlugin/"]) */
   contentRoots?: string[];
-  /** Tool categories to disable (e.g. ["gas", "networking", "pcg"]) */
+  /** Tool categories to disable (e.g. ["networking", "foliage"]) */
   disable?: string[];
-  /** Native (Epic 5.8 ToolsetRegistry) tool surfacing. Enabled by default;
-   *  `exclude` names ue-mcp categories that should not be enriched with Epic
-   *  tools (they remain reachable via the `epic` gateway). */
-  nativeTools?: {
-    enabled?: boolean;
-    exclude?: string[];
-  };
   /** Editor bridge WebSocket. `port` pins the bridge port instead of deriving
    *  it from the project root path (see port.ts). Unset = derived per-worktree port. */
   bridge?: {
