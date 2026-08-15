@@ -12,25 +12,14 @@ import { assetTool } from "./tools/asset.js";
 import { blueprintTool } from "./tools/blueprint.js";
 import { levelTool } from "./tools/level.js";
 import { materialTool } from "./tools/material.js";
-import { animationTool } from "./tools/animation.js";
-import { landscapeTool } from "./tools/landscape.js";
-import { pcgTool } from "./tools/pcg.js";
 import { foliageTool } from "./tools/foliage.js";
 import { niagaraTool } from "./tools/niagara.js";
-import { audioTool } from "./tools/audio.js";
 import { widgetTool } from "./tools/widget.js";
 import { editorTool } from "./tools/editor.js";
 import { reflectionTool } from "./tools/reflection.js";
 import { gameplayTool } from "./tools/gameplay.js";
-import { gasTool } from "./tools/gas.js";
 import { networkingTool } from "./tools/networking.js";
-import { demoTool } from "./tools/demo.js";
-import { feedbackTool } from "./tools/feedback.js";
 import { statetreeTool } from "./tools/statetree.js";
-import { chooserTool } from "./tools/chooser.js";
-import { pluginsTool } from "./tools/plugins.js";
-import { epicTool } from "./tools/epic.js";
-import { fabTool } from "./tools/fab.js";
 
 export const ALL_TOOLS: ToolDef[] = [
   projectTool,
@@ -38,25 +27,14 @@ export const ALL_TOOLS: ToolDef[] = [
   blueprintTool,
   levelTool,
   materialTool,
-  animationTool,
-  landscapeTool,
-  pcgTool,
   foliageTool,
   niagaraTool,
-  audioTool,
   widgetTool,
   editorTool,
   reflectionTool,
   gameplayTool,
-  gasTool,
   networkingTool,
-  demoTool,
-  feedbackTool,
   statetreeTool,
-  chooserTool,
-  pluginsTool,
-  epicTool,
-  fabTool,
 ];
 
 /**

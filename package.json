@@ -1,7 +1,7 @@
 {
   "name": "ue-mcp",
   "version": "1.2.4",
-  "description": "Unreal Engine MCP server - 24 tools, 783+ actions for AI-driven editor control",
+  "description": "Unreal Engine MCP server - 13 tools, 580+ actions for AI-driven editor control",
   "type": "module",
   "main": "dist/index.js",
   "exports": {
@@ -13,10 +13,7 @@
     "./package.json": "./package.json"
   },
   "bin": {
-    "ue-mcp": "dist/index.js",
-    "ue-mcp-init": "dist/init.js",
-    "ue-mcp-update": "dist/update.js",
-    "ue-mcp-deploy": "dist/deploy-cli.js"
+    "ue-mcp": "dist/index.js"
   },
   "files": [
     "dist",
@@ -70,16 +67,11 @@
     "test:material": "vitest run tests/smoke/material.test.ts",
     "test:editor": "vitest run tests/smoke/editor.test.ts",
     "test:reflection": "vitest run tests/smoke/reflection.test.ts",
-    "test:animation": "vitest run tests/smoke/animation.test.ts",
-    "test:landscape": "vitest run tests/smoke/landscape.test.ts",
     "test:gameplay": "vitest run tests/smoke/gameplay.test.ts",
-    "test:audio": "vitest run tests/smoke/audio.test.ts",
     "test:niagara": "vitest run tests/smoke/niagara.test.ts",
-    "test:pcg": "vitest run tests/smoke/pcg.test.ts",
     "test:foliage": "vitest run tests/smoke/foliage.test.ts",
     "test:widget": "vitest run tests/smoke/widget.test.ts",
     "test:networking": "vitest run tests/smoke/networking.test.ts",
-    "test:gas": "vitest run tests/smoke/gas.test.ts",
     "test:smoke": "node scripts/smoke-test.js",
     "context-tax": "node scripts/context-tax.mjs",
     "generate": "tsx scripts/generate-default-config.ts",

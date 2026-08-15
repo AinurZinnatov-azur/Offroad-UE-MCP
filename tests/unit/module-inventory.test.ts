@@ -50,25 +50,11 @@ const PER_SESSION: Record<string, string> = {
   "epic-enrich.ts": "Enriches one session's graph from that editor's catalog.",
   "locking.ts": "The lock registry lives in the addressed editor's bridge, under that session's owner id.",
   "index.ts": "Builds the registry and dispatches each call into the editor it addressed.",
-  "hook-handler.ts": "Runs against the project the hook payload named.",
-  "hook-session.ts": "Resolves which project a hook invocation is about.",
-  "hook-installer.ts": "Installs the hook for one project.",
-  "workaround-tracker.ts": "The workaround stack is partitioned per session, because it is posted publicly.",
-  "privacy-scrub.ts": "Redacts the other registered roots and session names.",
-  "feedback-routing.ts": "Routes using the addressed session's plugin set.",
-  "feedback-deferred.ts": "Deferred entries record the editor they came from and are filtered by it.",
-  "user-state.ts": "Keyed by absolute project root: installed hooks, and the per-project feedback mode.",
+  "workaround-tracker.ts": "The workaround stack is partitioned per session (feeds project(execute_python_report), #704).",
   "mcp-client-config.ts": "Writes the project positionals a server is started with.",
   "doctor.ts": "Reports every project the configured invocation names.",
-  "init.ts": "Writes one project's config, chosen with --editor.",
-  "update.ts": "Updates one project's deployed bridge, chosen with --editor.",
-  "uninstall-hooks.ts": "Removes one project's hooks, chosen with --editor.",
-  "resolve.ts": "Runs the issue workflow against one project, chosen with --editor.",
   "build-cli.ts": "Builds one project, chosen with --editor.",
-  "deploy-cli.ts": "Deploys into one project, chosen with --editor.",
   "context-cli.ts": "Writes one project's context strategy, chosen with --editor.",
-  "plugin-cli.ts": "Installs and inspects plugins for one project, chosen with --editor.",
-  "feedback-cli.ts": "Scopes the deferred queue and the feedback mode with --editor.",
   "skills.ts": "Installs and removes agent skills inside one project directory.",
 
   "flow/context.ts": "Carries the session a flow step runs in.",
@@ -94,13 +80,6 @@ const PER_SESSION: Record<string, string> = {
 const SESSION_INDEPENDENT: Record<string, string> = {
   "action-class.ts": "A static classification of the action surface; the same answer in every editor.",
   "asset-path.ts": "Pure Unreal path handling.",
-  "auth.ts": "GitHub identity for feedback authorship: per user, not per project.",
-  "auth-cli.ts": "Runs that per-user device flow.",
-  "login-cli.ts": "Registry login, per user.",
-  "registry-auth.ts": "The plugin registry token, per user.",
-  "registry-catalog.ts": "The plugin registry itself, which no project owns.",
-  "github-app.ts": "Posts to the ue-mcp tracker, never to the user's project.",
-  "secret-scrub.ts": "Pure redaction with no context to scope.",
   "client-quirks.ts": "About the connected MCP client, not about any editor.",
   "config-parser.ts": "Pure ini utility over whatever directory it is handed.",
   "cpp-parser.ts": "Pure header inspection over whatever file it is handed.",
@@ -115,7 +94,6 @@ const SESSION_INDEPENDENT: Record<string, string> = {
   "instructions.ts": "The initialize payload is sent once per process and cannot be renegotiated.",
   "global-config.ts": "The user-global config layer, which applies to every project by definition.",
   "log.ts": "Process-wide stderr logging.",
-  "version-check.ts": "One npm check per process; the upgrade notice is emitted once.",
   "yaml-dump.ts": "Pure YAML serialization of the value it is handed.",
 
   "flow/events.ts": "One process-wide event bus. Which editor a run belongs to rides on the event, not here.",
@@ -164,7 +142,11 @@ describe("module inventory", () => {
   const modules = listModules(srcDir);
 
   it("finds the modules to place", () => {
-    expect(modules.length).toBeGreaterThan(100);
+    // Azur fork: trimmed from 24 to 13 category tools plus the removed
+    // network layer (see 2026-08-14-ue-mcp-integration-design.md), so this
+    // floor is lower than upstream's - it is a sanity check that the walk
+    // found a real module set, not an exact historical count.
+    expect(modules.length).toBeGreaterThan(80);
     expect(modules).toContain("index.ts");
     expect(modules).toContain("tools/asset.ts");
   });

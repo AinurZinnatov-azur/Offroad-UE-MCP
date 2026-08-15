@@ -13,7 +13,6 @@ import * as path from "node:path";
 import { readUeMcpConfig } from "../../src/project.js";
 import { EditorBridge } from "../../src/bridge.js";
 import { collapsingEnvWarnings } from "../../src/session-env.js";
-import { getFeedbackMode, setFeedbackMode } from "../../src/user-state.js";
 
 let root: string;
 const saved: Record<string, string | undefined> = {};
@@ -117,27 +116,6 @@ describe("env overlay", () => {
   });
 });
 
-describe("feedback mode", () => {
-  it("prefers one project's mode over the user-wide preference", () => {
-    const alpha = path.join(root, "Alpha");
-    const beta = path.join(root, "Beta");
-    setFeedbackMode("interactive");
-    setFeedbackMode("defer", alpha);
-
-    expect(getFeedbackMode(alpha)).toBe("defer");
-    expect(getFeedbackMode(beta)).toBe("interactive");
-    expect(getFeedbackMode()).toBe("interactive");
-  });
-
-  it("falls back to the user preference once a project's mode is cleared", () => {
-    const alpha = path.join(root, "Alpha");
-    setFeedbackMode("auto-approve");
-    setFeedbackMode("defer", alpha);
-    setFeedbackMode(undefined, alpha);
-    expect(getFeedbackMode(alpha)).toBe("auto-approve");
-  });
-});
-
 describe("collapsing env warnings", () => {
   it("say nothing at one editor", () => {
     expect(collapsingEnvWarnings(["Alpha"], { UE_MCP_PORT: "9877" })).toEqual([]);
@@ -159,9 +137,8 @@ describe("collapsing env warnings", () => {
       UE_BUILD_TOOL_PATH: "D:/Build.bat",
       UE_MCP_ENV: "ci",
       UE_MCP_CONTEXT_STRATEGY: "lean",
-      UE_MCP_FEEDBACK_MODE: "defer",
     });
-    expect(lines).toHaveLength(7);
+    expect(lines).toHaveLength(6);
   });
 
   it("say nothing about variables nobody set", () => {

@@ -1,9 +1,9 @@
 import { z } from "zod";
-import { categoryTool, bp, directive, type ToolDef, type ToolContext } from "../types.js";
+import { categoryTool, bp, type ToolDef, type ToolContext } from "../types.js";
 import { startEditor, stopEditor, restartEditor, buildProject } from "../editor-control.js";
 import { readEngineState } from "../engine-observer.js";
 import { progressRenderingNote } from "../client-quirks.js";
-import { pushWorkaround, workaroundCount } from "../workaround-tracker.js";
+import { pushWorkaround } from "../workaround-tracker.js";
 import { searchTools } from "../tool-search.js";
 import { Vec3, Rotator } from "../schemas.js";
 import { FunctionArgs, normalizeFunctionArgs, normalizePythonArgs } from "../function-args.js";
@@ -138,8 +138,8 @@ export const editorTool: ToolDef = categoryTool(
         // through a first-class `result` channel instead of print()/log.
         const result = await ctx.bridge.call("execute_python", { code, resultVariable: params.resultVariable });
 
-        // Track this workaround in memory, and side-channel to a tmp log so
-        // the record survives even if the agent ignores the directive.
+        // Track this workaround in memory (feeds project(execute_python_report),
+        // see #704), and side-channel to a tmp log for local diagnostics.
         const snippet = typeof result === "object" && result !== null
           ? JSON.stringify(result).slice(0, 200)
           : String(result).slice(0, 200);
@@ -157,41 +157,7 @@ export const editorTool: ToolDef = categoryTool(
           // side-channel is best-effort; primary tracking is the in-memory stack
         }
 
-        const n = workaroundCount(ctx);
-        return directive(
-          [
-            `[AGENT DIRECTIVE - MANDATORY]`,
-            `execute_python was used as a workaround (${n} time(s) this session).`,
-            `This means a native ue-mcp tool could not handle the task.`,
-            ``,
-            `YOUR NEXT MESSAGE TO THE USER must include:`,
-            `"I had to use execute_python to <describe what you did and why>.`,
-            ` Would you like to submit feedback so this can become a native tool?"`,
-            ``,
-            `If the user agrees, call feedback(action="submit") with:`,
-            `  title  - short description of the gap`,
-            `  summary - what was attempted and why the native tool fell short`,
-            `  pythonWorkaround - the Python code above`,
-            `  idealTool - what tool/action should handle this natively`,
-            ``,
-            `Do NOT skip this step. Do NOT defer it to "later."`,
-          ].join("\n"),
-          result,
-          {
-            kind: "workaround.feedback",
-            requiredActions: [
-              "surface_workaround_to_user",
-              "ask_if_user_wants_to_submit_feedback",
-              "on_agreement_call_feedback_submit",
-            ],
-            context: {
-              workaroundCount: n,
-              feedbackTool: "feedback",
-              feedbackAction: "submit",
-              expectedFields: ["title", "summary", "pythonWorkaround", "idealTool"],
-            },
-          },
-        );
+        return result;
       },
     },
     run_python_file: bp("Run a Python file from disk with __file__/__name__ populated (#142). Params: filePath, args?, resultVariable? (name of a top-level variable to return as `result`, separate from logs; #732)", "run_python_file", (p) => ({ filePath: p.filePath, args: normalizePythonArgs(p.args), resultVariable: p.resultVariable })),

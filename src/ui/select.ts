@@ -1,11 +1,14 @@
 /**
- * Interactive terminal selectors used during `ue-mcp init`.
+ * Interactive terminal selectors.
  *
  * checkboxSelect - multiple items, toggle with space, enter to confirm.
  * singleSelect   - one-of-N, enter to confirm.
  * multiSelect    - every item default-checked, thin wrapper over checkboxSelect.
  *
  * Ctrl+C exits the process. Arrow keys and k/j both move the cursor.
+ *
+ * Azur fork note: this module's only caller was the removed `ue-mcp init`
+ * interactive setup wizard, so it is currently unreferenced.
  */
 
 import {

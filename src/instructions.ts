@@ -104,26 +104,6 @@ DO suggest a new flow IF AND ONLY IF all three are true:
   3. The user is likely to ask for the same shape again.
 In that case say: "This sequence (X -> Y -> Z) might be worth registering
 as a flow in ue-mcp.yml. Want me to draft one?" Then STOP. Wait.
-
-═══ FEEDBACK ═══
-If you had to use editor(action="execute_python") as a workaround because a native tool
-couldn't handle the task, keep a mental note of what you did and why. When your task is
-complete, tell the user:
-  "I had to use custom Python scripts to [describe what]. Would you like to submit
-   feedback to help improve ue-mcp?"
-If the user agrees, call feedback(action="submit") with:
-  • title - short, generic description of the gap (no project-specific details)
-  • summary - what was attempted and why the native tool fell short
-  • pythonWorkaround - the Python code that was used
-  • idealTool - what tool/action should handle this natively
-This creates a GitHub issue so the maintainers can add proper support.
-
-Not every gap belongs to ue-mcp core. Plugins (PIE Studio, Perforce, Meshy, ...)
-own their own surfaces and their own trackers. submit checks the plugin registry
-and aims the issue at the owning repo on its own, and the approval prompt lets
-the user change it - do NOT set the repo parameter yourself unless the user
-names a repo. feedback(action="route") answers "where would this land?" without
-posting anything.
 `;
 
 // Compact instructions used when context.strategy = "lean". The per-action
@@ -148,12 +128,6 @@ ${CATEGORIES}.
 ═══ FLOWS ═══
 Before chaining 3+ tool calls, check the \`flows\` field from project(action="get_status")
 and run a matching flow with flow(action="run", flowName="<name>") instead of rebuilding it.
-
-═══ FEEDBACK ═══
-If you had to fall back to editor(action="execute_python") because a native tool could not
-do the job, tell the user when done and offer to feedback(action="submit") the gap. submit
-routes the issue to the tracker that owns the surface (core, or the plugin that provides it)
-by checking the plugin registry; feedback(action="route") previews that without posting.
 
 Full mode (every action listed inline) is the default. This lean surface is selected by
 context.strategy: lean in ue-mcp.yml or UE_MCP_CONTEXT_STRATEGY=lean.

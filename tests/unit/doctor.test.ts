@@ -106,9 +106,8 @@ describe("parseServerInvocation", () => {
     expect(parseServerInvocation("node C:/x/ue-mcp/dist/index.js --help")).toBeNull();
   });
 
-  it("rejects a subcommand invocation (doctor/update)", () => {
+  it("rejects a subcommand invocation (doctor)", () => {
     expect(parseServerInvocation("node /x/ue-mcp/dist/index.js doctor")).toBeNull();
-    expect(parseServerInvocation("node /x/ue-mcp/dist/index.js update --build")).toBeNull();
   });
 
   it("returns null for a non-ue-mcp process", () => {
@@ -132,12 +131,10 @@ describe("parseServerInvocation", () => {
     expect(r?.projects).toEqual(["/proj/Alpha", "/proj/Beta"]);
   });
 
-  // These three subcommands were absent from NON_SERVER_ARGS, so each parsed
-  // as a running server whose project was the subcommand's own name.
-  it("rejects the context, login and logout subcommands", () => {
+  // Azur fork: "login"/"logout" were removed along with the GitHub OAuth
+  // device flow; only "context" remains to test here.
+  it("rejects the context subcommand", () => {
     expect(parseServerInvocation("node /x/ue-mcp/dist/index.js context lean")).toBeNull();
-    expect(parseServerInvocation("node /x/ue-mcp/dist/index.js login")).toBeNull();
-    expect(parseServerInvocation("node /x/ue-mcp/dist/index.js logout")).toBeNull();
   });
 });
 

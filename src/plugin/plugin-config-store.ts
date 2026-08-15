@@ -1,10 +1,16 @@
 /**
  * Read/write the `ue-mcp.pluginConfig.<slug>.groups` toggle map across config
- * layers. Backs `ue-mcp plugin config`.
+ * layers.
  *
  * Writes target one layer file at a time (global by default); the server merges
- * all layers at load. Reads compose every layer so the CLI can show the
- * *effective* state and which layer decided each group.
+ * all layers at load. Reads compose every layer to show the *effective* state
+ * and which layer decided each group.
+ *
+ * Azur fork note: this module's only caller was the removed `ue-mcp plugin
+ * config` CLI (plugin-cli.ts), so it is currently unreferenced. The runtime
+ * group-toggle application itself lives in plugin-groups.ts and still reads
+ * `pluginConfig` from the normal config cascade regardless - only the
+ * interactive layer-targeted read/write helpers here are unused.
  *
  * Layer precedence (low -> high) mirrors project.ts:
  *   ~/.ue-mcp/config.yml  (global, untracked)  <

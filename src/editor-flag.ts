@@ -1,10 +1,9 @@
 /**
  * `--editor <name-or-path>` for the one-shot CLI subcommands (#817, plan 6.2).
  *
- * `deploy`, `build`, `init`, `plugin`, `context`, `doctor`, `resolve`,
- * `update`, `feedback` and `uninstall-hooks` each run in their own process
- * with no session registry: the registry only exists inside a running server.
- * So a session NAME has to be resolved from the same place the server got its
+ * `build`, `context` and `doctor` each run in their own process with no
+ * session registry: the registry only exists inside a running server. So a
+ * session NAME has to be resolved from the same place the server got its
  * sessions from, which is the argv recorded in the MCP client config, and the
  * naming rule has to match SessionRegistry's exactly or `--editor beta` would
  * mean one project to the server and another to the CLI.

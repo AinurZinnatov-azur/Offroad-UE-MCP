@@ -32,7 +32,6 @@ import {
 } from "./types.js";
 import { McpError, ErrorCode } from "./errors.js";
 import { info, warn, debug } from "./log.js";
-import { startVersionCheck, consumeUpgradeNotice } from "./version-check.js";
 import { buildFlowRegistry } from "./flow/registry.js";
 import { GuardRegistry } from "./flow/guard.js";
 import { discoverTaskGuards } from "./flow/task-guards.js";
@@ -62,9 +61,14 @@ import {
 
 type TextBlock = { type: "text"; text: string };
 
+/**
+ * Azur fork: no-op. Upstream fetched the npm registry at startup to nudge
+ * agents about newer releases (version-check.ts, removed - no outgoing
+ * network besides the local editor WebSocket). Kept as a passthrough so its
+ * eleven call sites below need no changes.
+ */
 function withUpgradeNotice(content: TextBlock[]): TextBlock[] {
-  const notice = consumeUpgradeNotice();
-  return notice ? [{ type: "text" as const, text: notice }, ...content] : content;
+  return content;
 }
 
 /**
@@ -133,12 +137,9 @@ async function main() {
   const guardRegistry = new GuardRegistry();
   const sessions = new SessionRegistry(guardRegistry);
 
-  // Kick off the npm registry check in the background; the next tool response
-  // injects the notice if a newer version is published.
   const { createRequire } = await import("node:module");
   const require = createRequire(import.meta.url);
   const pkg = require("../package.json") as { version: string };
-  startVersionCheck(pkg.version);
 
   // ── Project init ─────────────────────────────────────────────────
   // Moved ahead of tool registration so plugin resolution can walk the
@@ -160,7 +161,7 @@ async function main() {
       );
 
       // Non-destructive attach - never overwrites local bridge source.
-      // Source deployment is reserved for `ue-mcp init` / `ue-mcp deploy`.
+      // Source deployment is the project sync script's job (see deployer.ts).
       const result = attach(session.project);
       console.error(`[ue-mcp] ${attachSummary(result)}`);
 
@@ -968,55 +969,21 @@ function isUePluginEnabled(project: ProjectContext, name: string): boolean | und
 }
 
 // Route subcommands
+// Azur fork: "init"/"update"/"deploy" (source deployment + .uproject writes),
+// "auth"/"login"/"logout" (GitHub OAuth device flow), "feedback" (posts to
+// the public db-lyon/ue-mcp tracker), "resolve" (fetches issues from and
+// opens PRs against the public db-lyon/ue-mcp repo via the user's own `gh`),
+// and "hook"/"uninstall-hooks" (the PostToolUse hook that nudges the agent to
+// call the now-removed `feedback` tool) are removed with their backing
+// modules - no outgoing network besides the local editor WebSocket, and
+// .uproject stays under version control (see deployer.ts).
 const subcmd = process.argv[2];
-if (subcmd === "init") {
-  process.argv.splice(2, 1);
-  import("./init.js");
-} else if (subcmd === "update") {
-  process.argv.splice(2, 1);
-  import("./update.js");
-} else if (subcmd === "doctor") {
+if (subcmd === "doctor") {
   process.argv.splice(2, 1);
   import("./doctor.js").then((m) => m.runDoctorCli());
-} else if (subcmd === "deploy") {
-  process.argv.splice(2, 1);
-  import("./deploy-cli.js");
-} else if (subcmd === "hook") {
-  import("./hook-handler.js");
-} else if (subcmd === "uninstall-hooks") {
-  process.argv.splice(2, 1);
-  import("./uninstall-hooks.js");
-} else if (subcmd === "auth") {
-  process.argv.splice(2, 1);
-  // #620: invoked via the index.js bin, argv[1] is index.js so auth-cli's
-  // own "am I the entry point" guard never fires. Call the export directly.
-  import("./auth-cli.js").then((m) => m.runFeedbackAuthStep()).catch((e) => {
-    console.error(`[ue-mcp] auth failed: ${e instanceof Error ? e.message : e}`);
-    process.exit(1);
-  });
-} else if (subcmd === "login") {
-  process.argv.splice(2, 1);
-  import("./login-cli.js").then((m) => m.runLogin()).catch((e) => {
-    console.error(`[ue-mcp] login failed: ${e instanceof Error ? e.message : e}`);
-    process.exit(1);
-  });
-} else if (subcmd === "logout") {
-  process.argv.splice(2, 1);
-  import("./login-cli.js").then((m) => m.runLogout()).catch((e) => {
-    console.error(`[ue-mcp] logout failed: ${e instanceof Error ? e.message : e}`);
-    process.exit(1);
-  });
-} else if (subcmd === "feedback") {
-  process.argv.splice(2, 1);
-  import("./feedback-cli.js");
-} else if (subcmd === "resolve") {
-  import("./resolve.js");
 } else if (subcmd === "build") {
   process.argv.splice(2, 1);
   import("./build-cli.js");
-} else if (subcmd === "plugin") {
-  process.argv.splice(2, 1);
-  import("./plugin-cli.js");
 } else if (subcmd === "context") {
   process.argv.splice(2, 1);
   import("./context-cli.js");

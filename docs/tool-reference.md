@@ -2,7 +2,7 @@
 
 This page lists ue-mcp's own category tools and actions. For the official Unreal 5.8 tools that ue-mcp wraps (surfaced inside these same categories), see [Native Tools](native-tools.md).
 
-UE-MCP exposes **<!-- count:tools -->24<!-- /count --> category tools** covering **<!-- count:actions -->783+<!-- /count --> actions**, plus a `flow` tool for running multi-step YAML workflows. Every category tool takes an `action` parameter that selects the operation, plus action-specific parameters.
+UE-MCP exposes **<!-- count:tools -->13<!-- /count --> category tools** covering **<!-- count:actions -->580+<!-- /count --> actions**, plus a `flow` tool for running multi-step YAML workflows. Every category tool takes an `action` parameter that selects the operation, plus action-specific parameters.
 
 !!! tip "First call in any session"
     Start with `project(action="get_status")` to check the connection, then `level(action="get_outliner")` or `asset(action="list")` to explore.
@@ -377,154 +377,6 @@ UE-MCP exposes **<!-- count:tools -->24<!-- /count --> category tools** covering
 
 ---
 
-## animation
-
-*Animation assets, skeletons, montages, blendspaces, anim blueprints, physics assets.*
-
-| Action | Description |
-|--------|-------------|
-| `read_anim_blueprint` | Read AnimBP structure. Params: `assetPath` |
-| `read_montage` | Read montage. Params: `assetPath` |
-| `read_sequence` | Read anim sequence. Params: `assetPath` |
-| `scan_animation_tracks` | Scan AnimSequence bone-track counts. Params: `directory?, recursive?, assetPaths?, skeletonPath?, targetTrackCount?, includeTrackNames?` |
-| `read_blendspace` | Read blendspace. Params: `assetPath` |
-| `add_blend_sample` | Append a sample to a BlendSpace. Params: `assetPath, animation (AnimSequence path), position {x,y} (or flat x,y) (#248)` |
-| `set_blend_sample` | Move an existing BlendSpace sample or swap its animation. Params: `assetPath, sampleIndex, position? {x,y} (or flat x,y), animation? (#272)` |
-| `list` | List anim assets. Params: `directory?, recursive?` |
-| `create_montage` | Create montage. Params: `animSequencePath, name?, packagePath?` |
-| `author_montages_batch` | Batch-author montages in one call: idempotent create, slot name, blend/rate/length properties, sections and notifies, then save. Every item reports success plus the failing stage (validate\|create\|slot\|properties\|sections\|notifies\|save) and error, so one bad item does not hide the rest. Newly created montages come back as a delete_asset_batch rollback. Each montage still holds the single segment create_montage builds. Params: `items[] (each: name, animSequencePath, packagePath?, onConflict?, slotName?, trackIndex?, rateScale?, blendIn?, blendOut?, sequenceLength?, sections? [{sectionName, startTime?, linkedSection?}], notifies? [{notifyName, triggerTime, notifyClass?, properties?}])` |
-| `create_anim_blueprint` | Create AnimBP. Params: `skeletonPath, name?, packagePath?, parentClass?` |
-| `create_blendspace` | Create blendspace (2D). Params: `skeletonPath, name?, packagePath?, axisHorizontal?, axisVertical?` |
-| `create_blendspace_1d` | Create BlendSpace1D. Params: `skeletonPath, name?, packagePath?, axisName? (default Speed), axisMin?, axisMax?, gridNum? (#459)` |
-| `populate_blendspace` | One-call axis params + samples authoring for BlendSpace 1D/2D. Params: `assetPath, axis? ({name?, min?, max?, gridNum?}) for axis 0, blendspaceAxes? (per-axis array), axisHorizontal?/axisVertical? + horizontalMin/horizontalMax/verticalMin/verticalMax/gridNumHorizontal/gridNumVertical (back-compat), samples ([{animationPath, x, y?}]), clearExisting? (default true) (#459)` |
-| `add_notify` | Add notify. For PlayMontageNotify the notifyName is also written onto the spawned notify object so OnPlayMontageNotifyBegin broadcasts it (not 'None'), and montage branching-point markers refresh (#528). notifyProperties writes EditAnywhere fields onto the spawned notify object and therefore requires a notifyClass that resolves. Params: `assetPath, notifyName, triggerTime, notifyClass?, notifyProperties?` |
-| `remove_notify` | Remove notify(s) by name and/or class. Pass at least one of notifyName/notifyClass; both filters AND. Idempotent: alreadyDeleted=true if no match. Params: `assetPath, notifyName?, notifyClass? (#471)` |
-| `get_skeleton_info` | Read skeleton. Params: `assetPath` |
-| `list_sockets` | List sockets. Params: `assetPath` |
-| `list_skeletal_meshes` | List skeletal meshes. Params: `directory?, recursive?` |
-| `get_physics_asset` | Read physics asset. Params: `assetPath` |
-| `create_sequence` | Create blank AnimSequence. Params: `name, skeletonPath, packagePath?, numFrames?, frameRate?` |
-| `set_bone_keyframes` | Set bone transform keyframes. Params: `assetPath, boneName, keyframes` |
-| `bake_keyframes_batch` | Bake per-bone keyframe arrays for many bones into an AnimSequence in one call. Auto-creates each bone track first (set_bone_keyframes silently leaves a T-pose if the track is missing), wraps the batch in one transaction, and raises if any bone fails instead of reporting hollow success (#540). Params: `assetPath, tracks ([{bone, keyframes:[{location,rotation{x,y,z,w},scale?}]}]), save? (default true)` |
-| `get_bone_transforms` | Read reference pose transforms for one, many, or ALL bones. Omit boneNames to return every bone with index/parentIndex/location/rotation/scale. With boneNames, returns only the named bones. Params: `skeletonPath, boneNames? (omit = all bones), space? ('local' default, or 'component' for composed parent-chain transforms - retarget-chain / anatomical-scale work) (#245)` |
-| `inspect_anim_nodes` | Deep-dump the FAnimNode_* struct of anim graph nodes (PoseDriver PoseTargets/PoseAsset/RBF params/source bones, etc.) that read_anim_graph omits because it skips the 'Node' property. Params: `assetPath, graphName? (default AnimGraph), nodeClass? (substring filter, e.g. 'PoseDriver') (#657)` |
-| `compare_curves_to_morph_targets` | Compare an AnimSequence/PoseAsset's curve names against a SkeletalMesh's morph target names. Returns curves[], morphTargets[], matched[], curvesWithoutMorph[], morphsWithoutCurve[] - verify authored curves drive morphs without Python. Params: `animPath (AnimSequence or PoseAsset), skeletalMeshPath (#656)` |
-| `set_montage_sequence` | Replace the animation sequence in a montage slot. With segmentIndex, replaces only that one segment; without it, replaces every segment in the slot. Params: `assetPath, animSequencePath, slotIndex? (default 0), segmentIndex? (#626)` |
-| `set_montage_properties` | Set montage properties. Params: `assetPath, sequenceLength?, rateScale?, blendIn?, blendOut?` |
-| `create_state_machine` | Create state machine in AnimBP. Params: `assetPath, name?, graphName?` |
-| `add_state` | Add state to a state machine. Params: `assetPath, stateMachineName, stateName` |
-| `add_transition` | Add directed transition between states. Params: `assetPath, stateMachineName, fromState, toState` |
-| `set_state_animation` | Assign anim asset to state. Params: `assetPath, stateMachineName, stateName, animAssetPath` |
-| `set_transition_blend` | Set blend type/duration on transition. Params: `assetPath, stateMachineName, fromState, toState, blendDuration?, blendLogic?` |
-| `set_transition_condition` | Set a transition's 'can enter transition' condition from a bool variable, keyed by transition (not graph name - every rule graph is named 'Transition' so blueprint graph tools can only reach the first). Wires VariableGet(bool) -> bCanEnterTransition, replacing any prior condition. Identify the transition by transitionGuid (from add_transition/read_state_machine) OR fromState+toState. Params: `assetPath, stateMachineName, variableName (existing bool var), transitionGuid? OR fromState?+toState?, negate? (default false) (#707)` |
-| `read_state_machine` | Read state machine topology. Params: `assetPath, stateMachineName` |
-| `read_anim_graph` | Read AnimBP AnimGraph nodes with properties & pins. Params: `assetPath, graphName?` |
-| `add_curve` | Add float curve to AnimSequence. Params: `assetPath, curveName, curveType?` |
-| `set_anim_curve_keys` | Set float-curve key VALUES on an AnimSequence (add_curve only creates an empty named curve - it cannot set keyframe values). Adds the curve if missing, then replaces its keys. Use for authoring Distance/Speed/any float curve directly. Params: `assetPath, curveName, keys ([{time, value, interp?('linear'\|'constant'\|'cubic')}]), interpolation? (default 'linear', applied to keys without their own interp) (#712)` |
-| `apply_animation_modifier` | Instantiate a UAnimationModifier subclass and run it on an AnimSequence. Headline use: modifierClass='DistanceCurveModifier' bakes a Distance curve from the clip's root motion for distance matching (needs root motion baked first - see bake_root_motion_from_bone). Registers the modifier on the sequence so it re-applies on reimport. props sets the modifier's EditAnywhere fields (e.g. DistanceCurveModifier: {CurveName, Axis:'XY'\|'X'\|..., bStopAtEnd, StopSpeedThreshold, SampleRate}). Note: DistanceCurveModifier ships in the 'Animation Locomotion Library' plugin (off by default) - enable it first. Params: `assetPath, modifierClass (short name or /Script path), props? (#712)` |
-| `set_montage_slot` | Set slot name on a montage track. Params: `assetPath, slotName, trackIndex?` |
-| `add_montage_section` | Add composite section to montage. Pass segmentIndex (with slotName or slotIndex) to anchor the section to a specific segment: its startTime is taken from that segment and it stays linked, so inserting a segment ahead of it moves the marker with its animation. Without segmentIndex the section is a bare absolute-time marker. Params: `assetPath, sectionName, startTime?, linkedSection?, segmentIndex?, slotName?, slotIndex? (#826)` |
-| `add_montage_segment` | Append (or insert) an animation segment into a montage slot's anim track. This is the only way to get more than one animation into a montage: create_montage builds exactly one segment, set_montage_sequence replaces rather than appends, and add_montage_section only writes a time marker with no animation behind it. Creates the named slot when it does not exist. Validates that the source shares the montage's skeleton and matches the track's additive type, then relays out the segments, refreshes linked sections and notifies, and rewrites the montage length. Params: `assetPath, animSequencePath, slotName? (created if absent), slotIndex? (default 0, used when slotName is omitted), startPos? (trim into the source, default 0), endPos? (default source play length), playRate? (default 1, negative reverses), loopCount? (default 1), insertIndex? (default appends) (#826)` |
-| `remove_montage_segment` | Remove a segment from a montage slot by index, then relay out the remaining segments and rewrite the montage length. Idempotent: alreadyDeleted=true when the slot already holds no segments. Params: `assetPath, segmentIndex, slotName?, slotIndex? (default 0) (#826)` |
-| `list_montage_segments` | List every slot's segments on a montage so a caller can address them by index: animation path, startPos/endPos trim, playRate, loopCount, track position and length per segment, plus the sections with the slot and segment each one links to. Params: `assetPath, slotName? (filter to one slot) (#826)` |
-| `create_ik_rig` | Create IKRigDefinition asset, optionally with retargetRoot + chains[]. Params: `name, skeletalMeshPath, packagePath?, retargetRoot?, chains?: [{name, startBone, endBone, goal?}]` |
-| `read_ik_rig` | Read IK Rig chains, solvers, skeleton. Params: `assetPath` |
-| `list_control_rig_variables` | List ControlRig variables and hierarchy. Params: `assetPath` |
-| `read_control_rig_graph` | Read a Control Rig's RigVM models: every graph with its nodes (name, node path, class), each node's pins (name, pin path, cppType, direction, execute flag, default value, nested sub-pins) and the links between them, plus full member-variable metadata (type, subtype, array-ness, default, public/read-only). list_control_rig_variables only ever reported a node COUNT, which is not enough to verify solver wiring (#774). Params: `assetPath, graphName? (substring filter), includePins? (default true), includeDefaults? (default true), includeLinks? (default true), limit? (nodes per graph, default 200)` |
-| `read_control_rig_hierarchy` | Read a Control Rig's per-element hierarchy metadata: each element's name, type (Bone\|Control\|Null\|Curve...), index, and parent. Params: `assetPath (#619)` |
-| `set_root_motion` | Set root motion settings on AnimSequence. Params: `assetPath, enableRootMotion?, forceRootLock?, useNormalizedRootMotionScale?, rootMotionRootLock?` |
-| `add_virtual_bone` | Add virtual bone. Params: `skeletonPath, sourceBone, targetBone` |
-| `remove_virtual_bone` | Remove virtual bone. Params: `skeletonPath, virtualBoneName` |
-| `create_composite` | Create AnimComposite. Params: `name, skeletonPath, packagePath?` |
-| `list_modifiers` | List applied animation modifiers. Params: `assetPath` |
-| `create_ik_retargeter` | Create IKRetargeter asset and (default) initialize the UE 5.7 ops stack: assigns sourceRig+targetRig to all ops, runs AutoMapChains. Returns chainsMapped count. Params: `name, packagePath?, sourceRig?, targetRig?, autoMapChains? (default true) (#246)` |
-| `read_ik_retargeter` | Read IKRetargeter: source/target rigs and chain mappings. Params: `assetPath (#246)` |
-| `set_ik_rig_mesh` | Set the preview/source skeletal mesh on an EXISTING IK Rig. Params: `rigPath, meshPath (#701)` |
-| `set_ik_retargeter_rig` | Set the source or target IK Rig on an EXISTING IK Retargeter. Params: `retargeterPath, rigPath, side? (source\|target, default target) (#703)` |
-| `auto_align_retarget_pose` | Auto-align all bones of the source/target retarget pose (chain-to-chain) - fixes a retargeter that outputs a static reference pose. Params: `retargeterPath, side? (source\|target, default target) (#701)` |
-| `reset_retarget_pose` | Reset the current retarget pose (all bones) to the reference pose. Params: `retargeterPath, side? (source\|target, default target) (#701)` |
-| `batch_retarget_animations` | Bake a set of source AnimSequences onto the target skeleton through an IK Retargeter (RunBatchRetarget). Params: `retargeterPath, sourceMesh, targetMesh, animPaths[], outputPath? (default: alongside source), prefix?, suffix? (default _Retargeted), overwrite? (#701)` |
-| `set_anim_blueprint_skeleton` | Set target skeleton on AnimBP. Params: `assetPath, skeletonPath` |
-| `read_bone_track` | Read bone transform samples from AnimSequence. Params: `assetPath, boneName, frames?: [int]` |
-| `create_pose_search_database` | Create a PoseSearchDatabase asset (motion matching). Params: `name, packagePath?, schemaPath?` |
-| `set_pose_search_schema` | Set the Schema on an existing PoseSearchDatabase. Params: `assetPath, schemaPath` |
-| `add_pose_search_sequence` | Append an AnimSequence/AnimComposite/AnimMontage/BlendSpace to a PoseSearchDatabase, with optional per-clip flags. Params: `assetPath, sequencePath, mirror? ('original'\|'mirrored'\|'both'), disableReselection?, sampleStart?, sampleEnd?, enabled? (#684)` |
-| `set_pose_search_clips` | Author the whole clip list of a PoseSearchDatabase in one call (the 'duplicate a stock PSD, swap its clips' pipeline step). Replaces the list by default. Each clip carries per-entry flags. Params: `assetPath, clips ([{sequencePath, mirror? ('original'\|'mirrored'\|'both'), disableReselection?, sampleStart?, sampleEnd?, enabled?}] - a bare string path also works), clearExisting? (default true)` |
-| `build_pose_search_index` | Build (or rebuild) the search index. Params: `assetPath, wait? (default true)` |
-| `read_pose_search_database` | Inspect a PoseSearchDatabase: schema, animation entries, cost biases, tags. Params: `assetPath` |
-| `set_pose_search_database_settings` | Tune a PoseSearchDatabase: cost biases, KD-tree neighbours, search mode, PCA components, normalization set. Params: `assetPath, continuingPoseCostBias?, baseCostBias?, loopingCostBias?, kdTreeQueryNumNeighbors?, numberOfPrincipalComponents?, poseSearchMode? ('bruteforce'\|'pcakdtree'\|'vptree'\|'eventonly'), normalizationSetPath? (motion matching)` |
-| `create_pose_search_schema` | Create a PoseSearchSchema (the feature definition a database indexes against). Binds a skeleton (and optional mirror table) and, by default, adds Trajectory+Pose default channels so the schema is immediately buildable. Refine with add_pose_search_schema_*_channel. Params: `name, skeletonPath, packagePath?, mirrorDataTablePath?, sampleRate?, addDefaultChannels? (default true) (motion matching)` |
-| `add_pose_search_schema_pose_channel` | Add a Pose feature channel to a schema (samples named bones for velocity/position/rotation/phase). Params: `schemaPath, bones ([{bone, flags?:['velocity','position','rotation','phase'], weight?}] - a bare bone-name string defaults to position), weight? (motion matching)` |
-| `add_pose_search_schema_trajectory_channel` | Add a Trajectory feature channel to a schema (past/future motion samples). Params: `schemaPath, samples ([{offset (seconds; negative=history, positive=prediction), flags?:['position','velocity','facingDirection','velocityDirection', ...XY variants], weight?}]), weight? (motion matching)` |
-| `read_pose_search_schema` | Inspect a PoseSearchSchema: skeleton(s), mirror table, sample rate, feature channels. Params: `schemaPath (motion matching)` |
-| `create_mirror_data_table` | Create a MirrorDataTable for a skeleton (needed for mirrored poses in motion matching / mirror nodes). Auto-derives bone-pair rows from find/replace expressions (defaults to UE mannequin _l/_r suffix swap). Params: `name, skeletonPath, packagePath?, expressions? ([{find, replace, method?:'suffix'\|'prefix'\|'regex'}]), mirrorAxis? (X\|Y\|Z, default X), mirrorRootMotion? (default true)` |
-| `read_mirror_data_table` | Inspect a MirrorDataTable: skeleton and bone-pair rows (name -> mirroredName). Params: `assetPath (motion matching)` |
-| `create_pose_search_normalization_set` | Create a PoseSearchNormalizationSet grouping databases so they normalize their cost space together (consistent blending across a locomotion set). Assign it via set_pose_search_database_settings(normalizationSetPath). Params: `name, packagePath?, databases? ([PoseSearchDatabase paths]) (motion matching)` |
-| `add_motion_matching_node` | Add a Motion Matching node to an AnimBP AnimGraph and point it at a PoseSearchDatabase (the runtime node that searches the database each frame). Connects its output to the Output Pose by default. For chooser-driven database selection, bind an anim-node function that calls SetDatabasesToSearch. Params: `assetPath (AnimBP), databasePath, graphName? (default AnimGraph), connectToOutput? (default true), blendTime? (motion matching)` |
-| `add_pose_history_node` | Add a Pose History (PoseSearchHistoryCollector) node to an AnimBP AnimGraph - the Motion Matching node needs it in the graph to query pose/trajectory history. Defaults to self-generated trajectory (no external trajectory pin needed) and inserts itself into the pose chain feeding the Output Pose. Params: `assetPath (AnimBP), graphName? (default AnimGraph), poseCount?, samplingInterval?, generateTrajectory? (default true), trajectoryHistoryCount?, trajectoryPredictionCount?, insertBeforeOutput? (default true) (motion matching)` |
-| `set_motion_matching_chooser` | Drive the Motion Matching node's Database from a ChooserTable so the database is selected at runtime by character state. Wires a thread-safe EvaluateChooser (result typed to PoseSearchDatabase) into the MM node's Database pin. contextSource selects what the chooser reads its columns from: 'self' (default, the anim instance - choosers branching on AnimBP variables) or 'pawn' (the owning pawn via TryGetPawnOwner - choosers branching on character/pawn state). Params: `assetPath (AnimBP), chooserPath (ChooserTable), graphName? (default AnimGraph), contextSource? ('self'\|'pawn') (motion matching)` |
-| `add_sequence_evaluator` | Add a Sequence Evaluator node (explicit-time player) to an AnimBP graph - the node distance matching drives by setting its ExplicitTime each frame. graphName can be the top-level AnimGraph or a state's inner graph (pass the state name). Defaults bTeleportToExplicitTime=false so time advances and root motion extracts. Connects to the Output Pose by default. Returns nodeGuid for bind_anim_node_function. Params: `assetPath (AnimBP), sequencePath? (AnimSequence to evaluate), graphName? (default AnimGraph), explicitTime?, shouldLoop?, teleportToExplicitTime? (default false), connectToOutput? (default true) (#713)` |
-| `bind_anim_node_function` | Bind a thread-safe anim-node function to an anim graph node's update slot - the mechanism distance matching uses to advance a Sequence Evaluator's explicit time each frame (function calls AnimDistanceMatchingLibrary::DistanceMatchToTarget / AdvanceTimeByDistanceMatching). The function must already exist on the AnimBP (create it as a BlueprintThreadSafe function first). Identify the node by nodeGuid (from add_sequence_evaluator / add_*_node). Params: `assetPath (AnimBP), nodeGuid, functionName, graphName? (default AnimGraph), binding? ('update' (default)\|'becomeRelevant'\|'initialUpdate') (#713)` |
-| `set_sequence_properties` | Batch-set properties on AnimSequence assets. If a path is a Montage and resolveFromMontages is true (default), resolves to its first AnimSequence. Params: `assetPaths[], properties{enableRootMotion?, forceRootLock?, useNormalizedRootMotionScale?, rootMotionRootLock?}, resolveFromMontages?` |
-| `bake_root_motion_from_bone` | Bake delta translation from a source bone (e.g. pelvis) onto the root bone across the whole sequence; compensates the source bone so world-space position is unchanged. Params: `assetPath, sourceBone, rootBone? (default 'root'), axes? (default ['x','y']), interpolation? ('linear'\|'per_frame', default 'linear')` |
-| `get_bone_transform` | Read a bone or socket transform on a live actor's SkeletalMeshComponent. Wraps GetBoneTransform / GetSocketTransform. Params: `actorLabel, boneName (or socket name), componentName? (default: CharacterMesh0 / Mesh / first SK component), world? (auto\|pie\|game\|editor, default auto), space? (world\|component\|local, default world)` |
-| `list_bones` | List bones in a live actor's SkeletalMeshComponent ref skeleton (name, index, parent). Params: `actorLabel, componentName?, world? (auto\|pie\|game\|editor, default auto) (#420)` |
-| `rebind_leader_pose` | Re-bind every secondary SkeletalMeshComponent on an actor to a body component (default CharacterMesh0 / Mesh). One-call fix for the 'character explodes after rotating the actor' failure mode. Params: `actorLabel, bodyComponent? (#419)` |
-| `preview_animation` | Toggle bUpdateAnimationInEditor + VisibilityBasedAnimTickOption=AlwaysTickPoseAndRefreshBones on every SkeletalMeshComponent of an actor. Bypasses the 'cannot be edited on templates' guard for level instances. Params: `actorLabel, enabled (#419/#420)` |
-
----
-
-## landscape
-
-*Landscape terrain: info, layers, sculpting, weight painting, materials, splines, proxies.*
-
-| Action | Description |
-|--------|-------------|
-| `get_info` | Get landscape setup |
-| `list_layers` | List paint layers |
-| `sample` | Sample height/layers. Params: `x, y` |
-| `sculpt` | Raise, lower or flatten terrain with a circular brush. mode=raise\|lower\|flatten; amount is world centimetres at full strength (raise/lower), and flatten pulls toward the height under the brush centre. falloff (0..1) is the smoothstepped soft edge. Runs in one transaction and leaves the level dirty and unsaved. Writes into an edit layer (editLayer by name, else editLayerIndex, default 0) - required on UE 5.8, where a write without one is regenerated away by the layer system. Params: `center ({x,y} world space), radius (default 500), mode? (default raise), amount? (default 100), falloff? (default 0.5), actorLabel?, editLayer?, editLayerIndex?, maxVertices? (#742)` |
-| `paint_layer` | Paint a weight layer with a circular brush. The layer must already have a LayerInfo on this landscape (see add_layer_info) - an unregistered name errors and lists the layers that ARE registered instead of silently painting nothing. Weights are written as given - the engine no longer renormalises other layers for you, so set them explicitly if they must sum to 1. Writes into an edit layer (editLayer by name, else editLayerIndex, default 0). Params: `layerName, center ({x,y} world space), radius (default 500), strength? (0..1, default 1), falloff? (default 0.5), actorLabel?, editLayer?, editLayerIndex?, maxVertices? (#742)` |
-| `list_splines` | Read landscape splines |
-| `get_component` | Inspect component. Params: `componentIndex` |
-| `set_material` | Set landscape material. Params: `materialPath` |
-| `add_layer_info` | Register paint layer (creates LayerInfo asset + binds to active landscape). Params: `layerName, packagePath?` |
-| `create_layer_info` | Standalone LayerInfo asset creation - no landscape required. Params: `layerName, name? (default LI_<layerName>), packagePath? (default /Game/Landscape/LayerInfos), physMaterial? (asset path), hardness? (#251)` |
-| `create` | Spawn a new ALandscape with a flat heightmap. Defaults match the Editor's Landscape Mode 'create new' (8x8 components, 63 quads/subsection, 2 subsections/component = 1016x1016 quads). Params: `location? (Vec3), scale? (Vec3, default 100,100,100), componentCountX? (default 8), componentCountY? (default 8), subsectionSizeQuads? (one of 7\|15\|31\|63\|127\|255, default 63), numSubsections? (1\|2, default 2), heightOffset? (uint16, default 32768 = mid-elevation), label? (#303)` |
-| `get_material_usage_summary` | Per-proxy summary: landscape/hole material paths + component/grass/nanite counts (#150) |
-| `list_proxies` | Enumerate loaded World Partition LandscapeStreamingProxy actors with per-proxy worldBounds (origin/extent), plus loadedProxies + parentLandscapes counts. Unloaded proxies are not spawned as actors, so only loaded ones appear - use this to confirm a proxy is streamed in before trusting a layer/height readback (#733) |
-| `find_proxy_at` | Resolve which loaded LandscapeStreamingProxy covers a world X/Y. Returns found/loaded + label, or loaded:false when the covering proxy is streamed out (so a 0-weight readback there is ambiguous, not real). Params: `worldX, worldY (#733)` |
-
----
-
-## pcg
-
-*Procedural Content Generation: graphs, nodes, connections, execution, volumes.*
-
-| Action | Description |
-|--------|-------------|
-| `list_graphs` | List PCG graphs. Params: `directory?, recursive?` |
-| `read_graph` | Read graph structure. Params: `assetPath` |
-| `read_node_settings` | Read node settings. Params: `assetPath, nodeName` |
-| `get_components` | List PCG components in level |
-| `get_component_details` | Inspect PCG component. Params: `actorLabel` |
-| `create_graph` | Create graph. Params: `name, packagePath?` |
-| `add_node` | Add node. Params: `assetPath, nodeType, nodeName?` |
-| `connect_nodes` | Wire nodes. Params: `assetPath, sourceNode, sourcePin, targetNode, targetPin` |
-| `disconnect_nodes` | Remove a wired edge between two PCG nodes. Params: `assetPath, sourceNode, targetNode, sourcePin? (default: any), targetPin? (default: any)` |
-| `set_node_settings` | Set node params. Params: `assetPath, nodeName, settings` |
-| `set_static_mesh_spawner_meshes` | Populate weighted MeshEntries on a PCGStaticMeshSpawner node (#145). Params: `assetPath, nodeName, entries=[{mesh, weight?}], replace? (default true)` |
-| `remove_node` | Remove node. Params: `assetPath, nodeName` |
-| `execute` | Regenerate PCG. Params: `actorLabel` |
-| `force_regenerate` | Force a stuck PCG component to regenerate (clears graph ref, re-sets, cleanup+generate). Params: `actorLabel (#146)` |
-| `cleanup` | Cleanup a PCG component (remove spawned content). Params: `actorLabel, removeComponents? (default true) (#146)` |
-| `toggle_graph` | Toggle a PCG component's graph assignment to force reinit (no generate). Params: `actorLabel, graphPath? (#146)` |
-| `add_volume` | Place PCG volume. Params: `graphPath, location?, extent?` |
-| `import_graph` | Bulk-author a PCG graph from JSON. Params: `assetPath, nodes=[{name,class,posX?,posY?,settings?}], connections=[{from,fromPin?,to,toPin?}], replace? (default false)` |
-| `export_graph` | Export a PCG graph as JSON. Params: `assetPath, includeSettings? (default true)` |
-
----
-
 ## foliage
 
 *Foliage painting, types, sampling, and settings.*
@@ -568,59 +420,12 @@ UE-MCP exposes **<!-- count:tools -->24<!-- /count --> category tools** covering
 | `create_system_from_spec` | Declaratively create a system + emitters. Params: `name, packagePath?, emitters?:[{path}]` |
 | `get_compiled_hlsl` | Read GPU compute script info for an emitter. Params: `systemPath, emitterName?, emitterIndex?` |
 | `list_system_parameters` | List user-exposed system parameters. Params: `systemPath` |
-| `list_module_inputs` | List an emitter's modules with the inputs you can actually SET - Spawn Rate, Lifetime, Colour, Sprite Size - each with its name, qualifiedName, type and a settable flag. Current values are NOT returned: the binder's value reader is not exported from NiagaraEditor, so the names and types are readable but the live value is not. Compile-time switches and enums are reported separately under switchPins; note that 'inputs' now means override-map inputs, NOT the function-call node pins it meant before (those are switchPins) (#784). Params: `systemPath, emitterName?, emitterIndex?, stackContext? (ParticleSpawn\|ParticleUpdate\|EmitterSpawn\|EmitterUpdate\|all - default all), moduleName?` |
-| `set_module_input` | Set a module input value. Override-map-bound inputs (the numeric/colour values that matter) are written through the stack override map, the same path the Niagara stack editor uses; others fall back to the pin default. Reports writePath ('overrideMap'\|'pinDefault'). On the overrideMap path previousValue cannot be read back (NiagaraEditor does not export the binder's reader), so it reports '(unread: override map)' and NO rollback is offered - re-set the value explicitly instead. The pinDefault path reports a real previousValue and is rollback-safe (#769). value accepts a scalar, [x,y,z], {x,y,z[,w]} or {r,g,b[,a]} (alpha defaults to 1); anything the input's type cannot parse is REJECTED rather than written, including gapped component objects and non-finite numbers. Params: `systemPath, moduleName, inputName, value, emitterName?, emitterIndex?, stackContext?` |
 | `add_module` | Add a stock /Niagara/Modules script to an emitter stack (the modules that make an emitter actually do anything). Params: `systemPath, moduleScript (e.g. /Niagara/Modules/Emitter/SpawnRate), stackContext (ParticleSpawn\|ParticleUpdate\|EmitterSpawn\|EmitterUpdate), emitterName?, emitterIndex?, targetIndex? (-1 appends)` |
 | `list_static_switches` | List static switch inputs on a module. Params: `systemPath, moduleName, emitterName?, emitterIndex?, stackContext?` |
 | `set_static_switch` | Set static switch value on a module's function call node. Params: `systemPath, moduleName, switchName, value, emitterName?, emitterIndex?, stackContext?` |
 | `create_module_from_hlsl` | Create a NiagaraScript module backed by a custom HLSL node. Params: `name, hlsl, packagePath?, inputs?:[{name,type}], outputs?:[{name,type}]` |
 | `create_scratch_module` | Create empty Niagara scratch module. Params: `name, packagePath?, inputs?:[{name,type}], outputs?:[{name,type}] (#185)` |
 | `batch` | Run a sequence of niagara operations against the bridge in order. Fails fast on the first error (returns results up to that point + error). Params: `ops:[{action, params}] where action is any niagara subaction listed above` |
-
----
-
-## audio
-
-*Audio: sound assets, playback, MetaSound + SoundCue graph authoring, submixes/effects, sound classes/mixes, attenuation, concurrency, spatialization.*
-
-| Action | Description |
-|--------|-------------|
-| `list` | List sound assets (SoundWave, SoundCue, MetaSoundSource) under a directory, paginated. Params: `directory? (default /Game), recursive? (default true), maxResults? (default 1000), offset? (default 0)` |
-| `extract_pcm` | Decode a USoundWave's imported audio to in-memory PCM (no intermediate file, no reliance on the original source path) for semantic sound search / analysis. Returns sampleRate, numChannels, numFrames, durationSeconds, and 16-bit PCM samples base64-encoded (interleaved). Params: `soundPath (required), maxSeconds? (cap the decoded window; default full asset), downmixMono? (default false) (#729)` |
-| `import_audio` | Import a WAV/OGG/FLAC file as a USoundWave. Returns durationSeconds, numChannels, looping. Params: `filePath, name?, packagePath? (default /Game/Audio), looping?, replaceExisting? (default true)` |
-| `play_at_location` | Play a sound in the editor world. Params: `soundPath, location, volumeMultiplier?, pitchMultiplier?` |
-| `spawn_ambient` | Place an AmbientSound actor. Params: `soundPath, location, label?` |
-| `metasound_author` | PREFERRED: stamp a whole MetaSound graph in ONE call from a declarative spec (avoids dozens of add_node/connect round-trips). Params: `name, packagePath?, format? ('mono'\|'stereo'), oneShot?, onConflict?, inputs? [{name,dataType,default?}], outputs? [{name,dataType}], nodes? [{id,class,namespace?,variant?,majorVersion?,inputs?:{vertex:value}}], connections? [{from,to}]` |
-| `create_metasound` | Create an empty MetaSoundSource and open a builder session for INCREMENTAL authoring (add_node/connect/...). For a whole graph at once prefer metasound_author. Params: `name, packagePath? (default /Game/Audio/MetaSounds), format? ('mono'\|'stereo'), oneShot?` |
-| `metasound_list_node_classes` | List common MetaSound node classes to add (name, namespace, variant, notes). Params: `filter? (substring)` |
-| `metasound_get_graph` | Report a MetaSound's builder-session state (active builder, audio outputs, oneShot). Params: `assetPath` |
-| `metasound_add_node` | Add a node to a MetaSound graph by registered class name. Returns nodeId (+ input/output counts). Params: `assetPath, nodeClassName (e.g. 'Sine'), nodeNamespace? (default 'UE'), nodeVariant? (e.g. 'Audio'), majorVersion? (default 1)` |
-| `metasound_add_input` | Add a graph input to a MetaSound. Params: `assetPath, name, dataType ('Float'\|'Int32'\|'Bool'\|'String'\|'Trigger'\|'Audio'\|'Time'\|...), defaultValue?` |
-| `metasound_add_output` | Add a graph output to a MetaSound. Params: `assetPath, name, dataType` |
-| `metasound_connect` | Connect one node's output vertex to another node's input vertex. Params: `assetPath, fromNodeId, fromOutput (vertex name), toNodeId, toInput (vertex name)` |
-| `metasound_connect_input` | Connect a graph input to a node input vertex. Params: `assetPath, graphInput (name), toNodeId, toInput (vertex name)` |
-| `metasound_connect_output` | Connect a node output vertex to a graph output. Params: `assetPath, fromNodeId, fromOutput (vertex name), graphOutput (name)` |
-| `metasound_connect_audio_out` | Connect a node output vertex to the source's audio output. Params: `assetPath, fromNodeId, fromOutput (vertex name, must be Audio type), channel? (0=left/mono, 1=right; default 0)` |
-| `metasound_set_default` | Set a default value on a node input vertex, or on a graph input. Params: `assetPath, value (required), dataType? (Float\|Int32\|Bool\|String hint), then EITHER (nodeId + inputName) OR graphInput` |
-| `metasound_build` | Write the builder document to the MetaSound asset and save. Call after authoring. Params: `assetPath` |
-| `cue_author` | PREFERRED: create a SoundCue and stamp its whole node tree in ONE call. Params: `name, packagePath?, onConflict?, nodes [{id,type,soundWavePath?,properties?}], connections [{parent,child,index?}] (omit parent => root), root? (nodeId)` |
-| `create_cue` | Create a SoundCue, optionally seeded from a wave. For a whole graph prefer cue_author. Params: `name, packagePath?, soundWavePath?` |
-| `cue_add_node` | Add a node to a SoundCue graph. Returns nodeId. Params: `cuePath, nodeType ('wave_player'\|'mixer'\|'random'\|'modulator'\|'attenuation'\|'looping'\|'concatenator'\|'delay'\|'switch'), soundWavePath? (wave_player), properties? (node-specific fields)` |
-| `cue_connect` | Connect a SoundCue node as a child of another (or as the cue root). Params: `cuePath, parentNodeId (omit for root), childNodeId, childIndex? (default append)` |
-| `cue_get_graph` | Read a SoundCue node graph: nodes (id, type, children) and root. Params: `cuePath` |
-| `create_submix` | Create a USoundSubmix, optionally parented. Params: `name, packagePath? (default /Game/Audio/Submixes), parentPath?, outputVolume?, wetLevel?, dryLevel?` |
-| `set_submix_parent` | Reparent a submix (sets ParentSubmix, updating both ends). Params: `submixPath, parentPath (empty detaches to root)` |
-| `add_submix_effect` | Append a submix effect preset to a submix's effect chain (creates the preset asset). Params: `submixPath, effectType ('reverb'\|'eq'\|'dynamics'\|'filter'\|'delay'), name?, packagePath?, settings? (effect Settings struct as JSON)` |
-| `create_sound_class` | Create a USoundClass, optionally parented, with properties. Params: `name, packagePath? (default /Game/Audio/SoundClasses), parentPath?, properties? (FSoundClassProperties JSON: Volume, Pitch, bIsUISound, ...)` |
-| `create_sound_mix` | Create a USoundMix with sound-class adjusters. Params: `name, packagePath? (default /Game/Audio/SoundMixes), adjusters? ([{soundClassPath, volumeAdjuster?, pitchAdjuster?, applyToChildren?}]), fadeInTime?, fadeOutTime?` |
-| `create_concurrency` | Create a USoundConcurrency asset. Params: `name, packagePath? (default /Game/Audio/Concurrency), maxCount?, limitToOwner?, resolutionRule? (e.g. 'StopFarthestThenOldest'), volumeScale?` |
-| `create_attenuation` | Create a USoundAttenuation asset. Params: `name, packagePath? (default /Game/Audio/Attenuation), settings? (FSoundAttenuationSettings JSON), plus shortcuts: falloffDistance?, spatialize?, enableOcclusion?` |
-| `set_sound_submix` | Set a sound's base submix (routing target). Params: `soundPath, submixPath (empty detaches)` |
-| `add_sound_submix_send` | Add a submix send to a sound. Params: `soundPath, submixPath, sendLevel? (default 1.0)` |
-| `set_sound_class` | Assign a sound class to a sound. Params: `soundPath, soundClassPath` |
-| `set_sound_attenuation` | Attach an attenuation asset to a sound. Params: `soundPath, attenuationPath (empty clears)` |
-| `set_sound_concurrency` | Attach a concurrency asset to a sound. Params: `soundPath, concurrencyPath (empty clears)` |
-| `set_property` | Set any UPROPERTY on an audio asset by (dotted) name, value as JSON. Handles nested structs, arrays, object refs. Params: `assetPath, propertyName, value` |
 
 ---
 
@@ -839,30 +644,6 @@ UE-MCP exposes **<!-- count:tools -->24<!-- /count --> category tools** covering
 
 ---
 
-## gas
-
-*Gameplay Ability System: abilities, effects, attribute sets, cues.*
-
-| Action | Description |
-|--------|-------------|
-| `add_asc` | Add AbilitySystemComponent. Params: `blueprintPath, componentName?` |
-| `create_attribute_set` | Create AttributeSet BP. Params: `name, packagePath?` |
-| `add_attribute` | Add attribute to set. Params: `attributeSetPath, attributeName, defaultValue?` |
-| `create_ability` | Create GameplayAbility BP. Params: `name, packagePath?, parentClass?` |
-| `set_ability_tags` | Set tags on ability. Params: `abilityPath, ability_tags?, cancel_abilities_with_tag?, activation_required_tags?, activation_blocked_tags?` |
-| `create_effect` | Create GameplayEffect BP. Params: `name, packagePath?, durationPolicy?` |
-| `set_effect_modifier` | Add modifier. Params: `effectPath, attribute, operation?, magnitude?` |
-| `create_cue` | Create GameplayCue. Params: `name, packagePath?, cueType?` |
-| `get_info` | Inspect GAS setup. Params: `blueprintPath` |
-| `set_asc_defaults` | Wire an AttributeSet onto a Blueprint's ASC component (DefaultStartingData) so attributes exist at runtime. Params: `blueprintPath, attributeSet (content path or class name), componentName?, initDataTable? (starting values)` |
-| `apply_effect` | Apply a GameplayEffect to a live actor's ASC (agnostic stat/damage stimulus - uses the game's own effect). Params: `actorLabel, effectClass (content path or class name), level?, setByCaller? ({tag-or-name: magnitude}), world? (auto\|pie\|editor, default auto)` |
-| `set_attribute` | Set a gameplay attribute's base value on a live actor's ASC (recalculates CurrentValue through the aggregator). Params: `actorLabel, attribute (Health \| SetName.Health), value, world?` |
-| `get_attribute` | Read gameplay attribute base + current values on a live actor's ASC. Omit attribute to list all. Params: `actorLabel, attribute?, world?` |
-| `init_asc` | Initialize a live actor's ASC (InitAbilityActorInfo) and optionally instantiate an AttributeSet so attributes are live - the runtime setup step for testing a bridge-authored GAS actor. Params: `actorLabel, attributeSet? (content path or class name), world?` |
-| `get_asc_state` | Introspect a live actor's ASC: granted ability specs (class, level, inputID, active, dynamicTags) + owned gameplay tags. Params: `actorLabel, world? (auto\|pie\|editor) (#587)` |
-
----
-
 ## networking
 
 *Networking and replication: actor replication, property replication, net relevancy, dormancy.*
@@ -880,30 +661,6 @@ UE-MCP exposes **<!-- count:tools -->24<!-- /count --> category tools** covering
 | `set_priority` | Net priority. Params: `blueprintPath, netPriority?` |
 | `set_replicate_movement` | Replicate movement. Params: `blueprintPath, replicateMovement?` |
 | `get_info` | Get networking info. Params: `blueprintPath` |
-
----
-
-## demo
-
-*Neon Shrine demo scene builder and cleanup.*
-
-| Action | Description |
-|--------|-------------|
-| `step` | Execute demo step. Params: `stepIndex?` |
-| `get_steps` | List every demo step up front: index, id and description, plus a count. Use this to see what the 19 steps build before running any of them. Params: `none` |
-| `cleanup` | Remove demo assets and actors. Switches editor to /Game/MCP_Home before deleting so the editor is never left on an Untitled map |
-| `go_home` | Switch the editor to /Game/MCP_Home (creating it on first use). Use this before any operation that would leave the editor on an Untitled map |
-
----
-
-## feedback
-
-*Submit feedback when a native tool falls short: a missing action, a wrong result, a crash, or a gap you had to work around with execute_python. A python workaround is a common trigger but is not required. Reports are routed to the tracker that owns the surface - ue-mcp core, or the plugin that provides it (PIE Studio, Perforce, Meshy, ...) - by consulting the published plugin registry.*
-
-| Action | Description |
-|--------|-------------|
-| `submit` | Submit feedback about a tool gap (missing action, wrong behavior, crash, or a case you had to work around). Provide a specific title and a summary; pythonWorkaround and idealTool are optional enrichment, not prerequisites. Checks the plugin registry first and files against the owning plugin's repo when one matches, then blocks on an MCP elicitation prompt that asks the USER (not the agent) to approve or decline the exact payload - and to override the tracker - before anything is posted to GitHub |
-| `route` | Dry run the tracker routing for a report without posting anything. Returns the repo the issue would be filed against, the matched plugin (if any), and why. Params: `title, summary, idealTool?, repo?` |
 
 ---
 
@@ -949,62 +706,3 @@ UE-MCP exposes **<!-- count:tools -->24<!-- /count --> category tools** covering
 | `set_root_parameters` | Define root parameters (property bag). Params: `assetPath, parameters[] ({name, type}) where type is float\|int32\|bool\|string\|name\|double` |
 | `compile` | Compile a StateTree asset. Returns success, errors[], warnings[]. Params: `assetPath` |
 | `validate` | Validate a StateTree asset without compiling. Params: `assetPath` |
-
----
-
-## chooser
-
-*Author ChooserTable assets (the data-driven selection layer behind Motion Matching): introspect columns, list/add/edit/delete rows mapping input-column conditions to an output object.*
-
-| Action | Description |
-|--------|-------------|
-| `create` | Create an empty ChooserTable asset. Add input columns with add_column, then rows with add_row. Params: `name, packagePath? (default /Game), onConflict? (#685)` |
-| `describe` | Introspect a ChooserTable: row count, each input column (index, name, columnType, cellType) and the fallback result. Read this first to learn the cell text format each column expects. Params: `table (#685)` |
-| `add_column` | Add an input column to a ChooserTable (so rows have a condition to fill). columnType is a Chooser column struct short name, e.g. EnumColumn, BoolColumn, FloatRangeColumn, GameplayTagColumn, ObjectColumn, or an Output* column. Optionally bind its input: inputStruct (parameter struct e.g. EnumContextProperty/BoolContextProperty), boundProperty (context property name to read), enumPath (for enum columns). Sizes the new column's cells to the current rows. Params: `table, columnType, inputStruct?, boundProperty?, enumPath? (#685)` |
-| `list_rows` | List every row: index, disabled flag, output object (resultType + referenced asset path), and each column's cell value as round-trippable text. Params: `table (#685)` |
-| `add_row` | Append a row. Set the output via `output` (asset path) + outputType ('asset' hard ref default \| 'soft_asset' \| 'evaluate' for a nested ChooserTable). Set input-column conditions via `cells` (array aligned to column order) and/or `inputs` (object keyed by column index or name). Cell values are struct text like '(Value=2)' - partial fields are allowed and unspecified ones keep defaults; a bare number/bool works for scalar columns. Params: `table, output?, outputType?, cells?, inputs? (#685)` |
-| `set_row` | Edit an existing row by index: optionally replace the output (output + outputType), toggle disabled, and/or update column cells (cells / inputs, same format as add_row). Params: `table, index, output?, outputType?, disabled?, cells?, inputs? (#685)` |
-| `delete_row` | Delete a row by index (removes its output plus the per-row cell from every column). Params: `table, index (#685)` |
-| `list_object_references` | List every leaf object reference reachable from a chooser, descending through nested chooser tables. list_rows renders those as an opaque resultType:NestedChooser with an empty output, so the actual PoseSearchDatabase/asset paths were invisible. Each entry reports the owning table, the exact location (e.g. ResultsStructs[3].Asset), the struct type and the current object path. Params: `assetPath, classFilter? (match the referenced object's class), pathFilter? (substring on the path) (#754)` |
-| `remap_object_references` | Repoint object references throughout a chooser's nested structure. Either an exact swap (from + to) or a folder rewrite (fromPrefix + toPrefix), which is the 'adopt vendor choosers into our namespace' case. DRY RUN BY DEFAULT - pass dryRun=false to apply. Object-typed targets are class-checked before assignment; the chooser is recompiled and left dirty rather than saved. Params: `assetPath, from?+to? \| fromPrefix?+toPrefix?, dryRun? (default true) (#754)` |
-
----
-
-## plugins
-
-*Introspect npm-distributed plugins that contribute actions into other categories. Read-only.*
-
-| Action | Description |
-|--------|-------------|
-| `list` | Every plugin loaded from ue-mcp.yml: name, version, prefix, status, and injected actions |
-| `describe` | Full detail for one plugin including knowledge files and flows. Params: `name` |
-
----
-
-## epic
-
-*The Unreal 5.8 AI Toolset Registry itself: discovery (status/list_toolsets/describe_toolset), direct dispatch (call_tool), and the registry's own meta-tooling (agent skills, programmatic tool batching). Toolsets that map to a real editor domain are NOT here - they are injected as epic_* actions on that domain's category (GAS in gas, Sequencer in animation, Dataflow in dataflow, and so on), so reach for the domain tool first and use this one to introspect or call the registry directly. Requires UE 5.8+ with the ToolsetRegistry plugin enabled - call epic(status) first to check availability.*
-
-| Action | Description |
-|--------|-------------|
-| `status` | Report whether Epic's ToolsetRegistry is available and how many toolsets are registered. Never errors (reports available=false with a reason when the plugin is absent). Params: `none` |
-| `list_toolsets` | List registered toolsets: name, version, description, tool names + count. Strips the verbose per-tool input/output schemas to stay small - use describe_toolset for those (or includeSchemas). Params: `nameFilter? (case-sensitive substring on the qualified name), includeSchemas? (return full tool objects with input/output schemas)` |
-| `describe_toolset` | Full schema for one toolset: every tool with its input/output JSON schema. Params: `toolset (qualified name from list_toolsets, e.g. 'GASToolsets.AttributeSetToolset')` |
-| `call_tool` | Execute a registered Epic tool exactly as its MCP server would. Params: `toolset (qualified), tool (qualified name from describe_toolset, e.g. 'GASToolsets.AttributeSetToolset.ListAttributeSets'), input? (object) or inputJson? (raw JSON string)` |
-
----
-
-## fab
-
-*Import Fab (Epic marketplace) content: check plugin/login status, trigger login/logout, sync your owned library into the Content Browser, inspect/clear the download cache, and import owned or local source files into the project.*
-
-| Action | Description |
-|--------|-------------|
-| `status` | Report Fab plugin state: whether the module is loaded, whether the native import/cache API is linked in this build, whether the Fab window has been opened this session, and the download cache location/size. Call this first |
-| `login` | Trigger the Fab login flow (EOS account portal). Asynchronous - returns once the flow is opened, not once authenticated. Complete any prompt, then call status |
-| `logout` | Clear the persistent Fab authentication for this device |
-| `sync_library` | Load the user's owned Fab library ("My Folder") into the Content Browser via TEDS. Requires an active login; items appear asynchronously. Params: `batchSize? (items per sync request)` |
-| `list_cached` | List the entries currently in the local Fab download cache (already-downloaded owned assets). Params: `none` |
-| `cache_info` | Report the Fab download cache location, total size, and entry count |
-| `clear_cache` | Delete the local Fab download cache to reclaim disk. Does not affect assets already imported into the project |
-| `import_file` | Import a source file into the project through the Fab Interchange import pipeline. Use for owned assets that are downloaded/cached locally, or any local source file (fbx, textures). Single files import synchronously and report the created asset paths; pack/quixel workflows may run asynchronously. Params: `source (absolute path to the source file on disk), destination (content path like /Game/Fab/Imported)` |

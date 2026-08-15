@@ -2,13 +2,11 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import yaml from "js-yaml";
 import { deepMerge } from "@db-lyon/flowkit";
-import { dumpYaml } from "./yaml-dump.js";
 import { McpError, ErrorCode } from "./errors.js";
 import { info, warn } from "./log.js";
 import { UProjectSchema, UeMcpConfigSchema } from "./schemas.js";
 import { findEngineInstall } from "./deployer.js";
 import { readGlobalUeMcpBlock } from "./global-config.js";
-import { setInstalledHooks, setFeedbackMode, type FeedbackMode } from "./user-state.js";
 
 export interface PluginInfo {
   name: string;
@@ -314,15 +312,6 @@ export class ProjectContext {
   private loadConfig(): void {
     if (!this.projectDir) return;
 
-    // One-time migrations:
-    //   - .ue-mcp.json (pre-1.0.29) → ue-mcp.yml + ~/.ue-mcp/state.json
-    //   - ue-mcp.local.yml (1.0.29 only) → ~/.ue-mcp/state.json
-    //   - ue-mcp.feedback.mode in ue-mcp.yml (1.0.28-1.0.31) → user state
-    // All idempotent no-ops once migrated.
-    migrateLegacyJsonConfig(this.projectDir);
-    migrateLegacyLocalYaml(this.projectDir);
-    migrateLegacyFeedbackModeInYaml(this.projectDir);
-
     this.config = readUeMcpConfig(this.projectDir);
     if (Object.keys(this.config).length > 0) {
       info("project", `loaded config from ue-mcp.yml (merged with any global / env / local layers)`);
@@ -340,9 +329,7 @@ export class ProjectContext {
  *     ue-mcp.local.yml       (per-machine, untracked)
  *
  * Env vars (UE_MCP_CONTEXT_STRATEGY, ...) still win over the merged result;
- * they are applied where each setting is consumed, not here. Machine *state*
- * (installedHooks, feedback mode) is not config and never merged - it lives in
- * ~/.ue-mcp/state.json.
+ * they are applied where each setting is consumed, not here.
  */
 function loadLayeredUeMcpBlock(projectDir: string): Record<string, unknown> {
   const global = readGlobalUeMcpBlock();
@@ -422,145 +409,6 @@ function readUeMcpBlock(filePath: string): Record<string, unknown> {
   } catch (e) {
     warn("project", `failed to parse ${filePath} - skipping ue-mcp: block from this file`, e);
     return {};
-  }
-}
-
-/**
- * Migrate a legacy .ue-mcp.json (pre-1.0.29) into ue-mcp.yml +
- * ~/.ue-mcp/state.json. Project-level fields land in ue-mcp.yml's
- * `ue-mcp:` block (merging with any existing fields); `installedHooks`
- * goes into the user-state file keyed by absolute project root. Deletes
- * the JSON after a successful migration. Idempotent: no-op when the JSON
- * file is absent.
- */
-function migrateLegacyJsonConfig(projectDir: string): void {
-  const jsonPath = path.join(projectDir, ".ue-mcp.json");
-  if (!fs.existsSync(jsonPath)) return;
-
-  let legacy: Record<string, unknown>;
-  try {
-    legacy = JSON.parse(fs.readFileSync(jsonPath, "utf-8")) as Record<string, unknown>;
-  } catch (e) {
-    warn("project", `legacy .ue-mcp.json failed to parse during migration - leaving in place`, e);
-    return;
-  }
-
-  const ymlPath = path.join(projectDir, "ue-mcp.yml");
-  const { installedHooks, ...tracked } = legacy as {
-    installedHooks?: string[];
-  } & Record<string, unknown>;
-
-  // Tracked fields → ue-mcp.yml's `ue-mcp:` block.
-  if (Object.keys(tracked).length > 0) {
-    let existing: Record<string, unknown> = {};
-    if (fs.existsSync(ymlPath)) {
-      try {
-        existing = (yaml.load(fs.readFileSync(ymlPath, "utf-8")) as Record<string, unknown>) ?? {};
-      } catch {
-        existing = {};
-      }
-    }
-    const existingBlock = (existing["ue-mcp"] as Record<string, unknown>) ?? {};
-    existing["ue-mcp"] = { version: 1, ...existingBlock, ...tracked };
-    fs.writeFileSync(ymlPath, dumpYaml(existing), "utf-8");
-  }
-
-  // installedHooks → ~/.ue-mcp/state.json under this project's key.
-  if (Array.isArray(installedHooks) && installedHooks.length > 0) {
-    setInstalledHooks(projectDir, installedHooks);
-  }
-
-  try {
-    fs.unlinkSync(jsonPath);
-    info(
-      "project",
-      `migrated legacy .ue-mcp.json → ue-mcp.yml${installedHooks?.length ? " + ~/.ue-mcp/state.json" : ""}`,
-    );
-  } catch (e) {
-    warn("project", `migration wrote new files but couldn't delete .ue-mcp.json - remove it manually`, e);
-  }
-}
-
-/**
- * Migrate a `ue-mcp.feedback.mode` entry from ue-mcp.yml (used 1.0.28-1.0.31)
- * into the user-state preferences. Feedback mode is a per-user-per-device
- * preference that doesn't belong in tracked project config. Strips the key
- * from the YAML after copying it. Idempotent.
- */
-function migrateLegacyFeedbackModeInYaml(projectDir: string): void {
-  const ymlPath = path.join(projectDir, "ue-mcp.yml");
-  if (!fs.existsSync(ymlPath)) return;
-
-  let doc: Record<string, unknown> = {};
-  try {
-    doc = (yaml.load(fs.readFileSync(ymlPath, "utf-8")) as Record<string, unknown>) ?? {};
-  } catch {
-    return;
-  }
-  const block = (doc["ue-mcp"] as Record<string, unknown> | undefined) ?? {};
-  const feedback = block.feedback as { mode?: unknown } | undefined;
-  if (!feedback || typeof feedback.mode !== "string") return;
-  const mode = feedback.mode;
-  if (mode !== "interactive" && mode !== "auto-approve" && mode !== "defer") return;
-
-  setFeedbackMode(mode as FeedbackMode);
-
-  // Strip from yaml.
-  delete (block as Record<string, unknown>).feedback;
-  doc["ue-mcp"] = block;
-  fs.writeFileSync(ymlPath, dumpYaml(doc), "utf-8");
-
-  info(
-    "project",
-    `migrated ue-mcp.feedback.mode="${mode}" from ue-mcp.yml → ~/.ue-mcp/state.json (preferences). Mode is now a per-user setting; run \`npx ue-mcp feedback mode\` to change it.`,
-  );
-}
-
-/**
- * Extract the one machine-state key the brief 1.0.29 release wrote into
- * ue-mcp.local.yml (`installedHooks`) and move it to ~/.ue-mcp/state.json.
- *
- * ue-mcp.local.yml is NOT a dead file: it is now a supported per-machine
- * override layer (see loadLayeredUeMcpBlock). So this only strips the legacy
- * `installedHooks` key and PRESERVES any real override content the user has
- * put there. The file is deleted only when stripping leaves it empty (a
- * genuine 1.0.29 artifact). Idempotent: no-op when there is nothing to move.
- */
-function migrateLegacyLocalYaml(projectDir: string): void {
-  const localPath = path.join(projectDir, "ue-mcp.local.yml");
-  if (!fs.existsSync(localPath)) return;
-
-  let doc: Record<string, unknown> = {};
-  try {
-    doc = (yaml.load(fs.readFileSync(localPath, "utf-8")) as Record<string, unknown>) ?? {};
-  } catch (e) {
-    warn("project", `ue-mcp.local.yml failed to parse during migration - leaving in place`, e);
-    return;
-  }
-  const block = doc["ue-mcp"] as Record<string, unknown> | undefined;
-  // No legacy machine-state key present: this is a live override file, leave it.
-  if (!block || !Array.isArray(block.installedHooks) || block.installedHooks.length === 0) return;
-
-  setInstalledHooks(projectDir, block.installedHooks as string[]);
-  delete block.installedHooks;
-  if (Object.keys(block).length === 0) delete doc["ue-mcp"];
-
-  // Only a genuine 1.0.29 artifact (nothing but installedHooks) is now empty;
-  // delete it. Anything else is a real override layer - rewrite it in place.
-  if (Object.keys(doc).length === 0) {
-    try {
-      fs.unlinkSync(localPath);
-      info("project", `migrated ue-mcp.local.yml installedHooks → ~/.ue-mcp/state.json and removed the empty legacy file`);
-    } catch (e) {
-      warn("project", `migrated installedHooks but couldn't delete the now-empty ue-mcp.local.yml - remove it manually`, e);
-    }
-    return;
-  }
-  try {
-    fs.writeFileSync(localPath, dumpYaml(doc), "utf-8");
-    info("project", `moved ue-mcp.local.yml installedHooks → ~/.ue-mcp/state.json (kept your other overrides in place)`);
-  } catch (e) {
-    warn("project", `couldn't rewrite ue-mcp.local.yml after stripping installedHooks`, e);
   }
 }
 

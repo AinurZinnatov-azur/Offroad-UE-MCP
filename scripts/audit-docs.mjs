@@ -32,7 +32,7 @@ function docActions(section) {
   return rows;
 }
 
-const cats = ["project","asset","blueprint","level","material","animation","niagara","landscape","pcg","foliage","audio","widget","gameplay","statetree","gas","networking","editor","reflection","demo","feedback"];
+const cats = ["project","asset","blueprint","level","material","niagara","foliage","widget","gameplay","statetree","networking","editor","reflection"];
 
 let totalMissing = 0;
 let totalExtra = 0;

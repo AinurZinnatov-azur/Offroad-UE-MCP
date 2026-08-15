@@ -25,8 +25,8 @@ export type PluginConfigMap = Record<string, PluginRuntimeConfig>;
 
 /**
  * A plugin's short config key: the npm package name minus the conventional
- * `ue-mcp-` prefix. `ue-mcp-recipes` -> `recipes`. Matches the publish slug and
- * the registry resolver, so `ue-mcp plugin config recipes` and the config key
+ * `ue-mcp-` prefix. `ue-mcp-recipes` -> `recipes`. Matches the publish slug, so
+ * the `pluginConfig.recipes.groups` key in `ue-mcp.yml` and the package name
  * line up. A package without the prefix keeps its full name.
  */
 export function pluginSlug(pkgName: string): string {

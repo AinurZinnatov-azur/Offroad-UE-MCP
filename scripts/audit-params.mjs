@@ -68,7 +68,7 @@ function paramTokens(text) {
   return [...new Set(names)];
 }
 
-const cats = ["project","asset","blueprint","level","material","animation","niagara","landscape","pcg","foliage","audio","widget","gameplay","statetree","gas","networking","editor","reflection","demo","feedback"];
+const cats = ["project","asset","blueprint","level","material","niagara","foliage","widget","gameplay","statetree","networking","editor","reflection"];
 
 let issues = 0;
 for (const c of cats) {

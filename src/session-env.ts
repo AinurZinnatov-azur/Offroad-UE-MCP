@@ -31,7 +31,6 @@ const COLLAPSING: CollapsingEnvVar[] = [
   { variable: "UE_BUILD_TOOL_PATH", configKey: "editor.buildToolPath", decides: "the build tool every session compiles with" },
   { variable: "UE_MCP_ENV", configKey: "env", decides: "the ue-mcp.<env>.yml overlay every session merges" },
   { variable: "UE_MCP_CONTEXT_STRATEGY", configKey: "context.strategy", decides: "the context strategy for the whole server" },
-  { variable: "UE_MCP_FEEDBACK_MODE", configKey: "feedback mode (npx ue-mcp feedback mode <m> --editor <name>)", decides: "the feedback approval mode every session uses" },
 ];
 
 /**

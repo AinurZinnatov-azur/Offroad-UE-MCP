@@ -75,9 +75,6 @@ npm run dev
 
 # Direct
 node dist/index.js C:/path/to/MyGame.uproject
-
-# Interactive setup (also available via npx ue-mcp init)
-node dist/index.js init C:/path/to/MyGame.uproject
 ```
 
 ## Project Structure
@@ -92,31 +89,22 @@ src/
 ├── deployer.ts           # Plugin deployment
 ├── editor-control.ts     # Editor process management
 ├── instructions.ts       # AI-facing server instructions
-├── github-app.ts         # GitHub App auth for feedback submission (bot fallback)
-├── auth.ts               # GitHub OAuth device flow + ~/.ue-mcp/auth.json token cache
-├── init.ts / update.ts / resolve.ts / hook-handler.ts  # CLI subcommands
+├── resolve.ts / hook-handler.ts  # CLI subcommands
 ├── flow/                 # Flow engine (registry, loader, task factory, HTTP)
-└── tools/                # <!-- count:tools -->24<!-- /count --> tool category implementations
+└── tools/                # <!-- count:tools -->13<!-- /count --> tool category implementations
     ├── project.ts
     ├── asset.ts
     ├── blueprint.ts
     ├── level.ts
     ├── material.ts
-    ├── animation.ts
-    ├── landscape.ts
-    ├── pcg.ts
     ├── foliage.ts
     ├── niagara.ts
-    ├── audio.ts
     ├── widget.ts
     ├── editor.ts
     ├── reflection.ts
     ├── gameplay.ts
     ├── statetree.ts
-    ├── gas.ts
-    ├── networking.ts
-    ├── demo.ts
-    └── feedback.ts
+    └── networking.ts
 
 plugin/ue_mcp_bridge/     # C++ bridge plugin (deployed to UE projects)
 └── Source/UE_MCP_Bridge/
@@ -224,16 +212,11 @@ smoke runner, it drives `tests/ue_mcp` and refuses every other project.
 | `material` | Material creation, parameters, instances |
 | `editor` | Console, PIE, viewport, undo/redo |
 | `reflection` | Class/struct/enum reflection, gameplay tags |
-| `animation` | Anim BP, montages, skeletons |
-| `landscape` | Landscape info, sculpting, painting |
 | `gameplay` | Physics, collision, navigation, AI |
-| `audio` | Sound listing, playback |
 | `niagara` | Niagara system inspection and authoring |
-| `pcg` | PCG graph listing and authoring |
 | `foliage` | Foliage types |
 | `widget` | Widget blueprint creation, tree manipulation, slot properties |
 | `networking` | Replication config |
-| `gas` | GAS component inspection |
 
 ## Adding a New Tool
 

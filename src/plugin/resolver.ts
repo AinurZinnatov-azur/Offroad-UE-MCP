@@ -54,7 +54,7 @@ export function resolvePackage(
 ): ResolvedPackage {
   const pkgDir = findInstalledPackage(name, projectDir);
   if (!pkgDir) {
-    throw new Error(`Plugin package not installed: ${name}. Run \`ue-mcp plugin install ${name}\` from the project directory.`);
+    throw new Error(`Plugin package not installed: ${name}. Run \`npm install --save ${name}\` from the project directory.`);
   }
   const pj = readPackageJson(pkgDir);
   if (!pj || !pj.version) {
@@ -63,7 +63,7 @@ export function resolvePackage(
   if (version && compareVersions(pj.version, version) !== 0) {
     throw new Error(
       `Plugin ${name} version mismatch: ue-mcp.yml pins ${version}, installed ${pj.version}. ` +
-      `Run \`ue-mcp plugin install ${name} --version ${version}\` or remove the pin.`,
+      `Run \`npm install --save ${name}@${version}\` or remove the pin.`,
     );
   }
   return { name, version: pj.version, pkgDir, pkgJsonPath: path.join(pkgDir, "package.json") };

@@ -12,7 +12,6 @@ import * as path from "node:path";
 import { execSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { takeEditorTarget, EditorFlagError } from "./editor-flag.js";
-import { isNewer } from "./version-check.js";
 
 const RESET = "\x1b[0m";
 const BOLD = "\x1b[1m";
@@ -121,13 +120,11 @@ function versionForScript(scriptPath: string): string | null {
 }
 
 // Subcommands of `ue-mcp <x>` that are NOT a running server (one-shot CLIs).
+// Azur fork: trimmed to the subcommands that still exist - "update", "deploy",
+// "init", "auth", "feedback", "resolve", "plugin", "hook", "uninstall-hooks"
+// and "login"/"logout" were removed along with their backing modules.
 const NON_SERVER_ARGS = new Set([
-  "doctor", "update", "deploy", "build", "init", "hook", "uninstall-hooks",
-  "auth", "feedback", "resolve", "plugin", "version", "--version", "-v", "--help", "-h", "help",
-  // These three were missing, so `ue-mcp context lean`, `ue-mcp login` and
-  // `ue-mcp logout` each parsed as a running server whose project was the
-  // subcommand's own name.
-  "context", "login", "logout",
+  "doctor", "build", "version", "--version", "-v", "--help", "-h", "help", "context",
 ]);
 
 /**
@@ -327,6 +324,32 @@ function row(label: string, value: string): string {
   return `  ${label.padEnd(16)}${value}`;
 }
 
+function parseVersion(v: string): [number, number, number, string] {
+  const m = /^(\d+)\.(\d+)\.(\d+)(?:-(.+))?$/.exec(v.trim());
+  if (!m) return [0, 0, 0, ""];
+  return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] ?? ""];
+}
+
+/**
+ * True when `latest` is a newer release than `current`.
+ *
+ * Inlined from the removed version-check.ts (Azur fork - that module's only
+ * other job was the npm-registry startup check, which is gone). This
+ * comparator is pure and has nothing to do with the network call `doctor`
+ * makes elsewhere via `npm view`.
+ */
+function isNewer(latest: string, current: string): boolean {
+  const [la, lb, lc, lp] = parseVersion(latest);
+  const [ca, cb, cc, cp] = parseVersion(current);
+  if (la !== ca) return la > ca;
+  if (lb !== cb) return lb > cb;
+  if (lc !== cc) return lc > cc;
+  // Same x.y.z: a non-prerelease beats a prerelease, otherwise lex compare.
+  if (lp === "" && cp !== "") return true;
+  if (lp !== "" && cp === "") return false;
+  return lp > cp;
+}
+
 /**
  * True when `version` is older than the registry's stable `latest`.
  *
@@ -401,7 +424,7 @@ export function formatDoctor(d: DoctorReport): string {
     problems.push(
       `A project-local node_modules/ue-mcp@${d.localShadow.version} shadows the global install. ` +
       `npx runs it, so global updates do nothing. Fix: remove the dependency from package.json and delete node_modules/ue-mcp, ` +
-      `or pin .mcp.json to \`npx -y ue-mcp@latest\`. Then run \`ue-mcp update --build\`.`,
+      `or pin .mcp.json to \`npx -y ue-mcp@latest\`. Then resync ue-mcp via your project's normal update process (there is no \`ue-mcp update\` command in this fork).`,
     );
   } else if (behindLatest(d.npmGlobal.version, latest)) {
     // No shadow, but the global package is behind latest: a bare `npx ue-mcp`
@@ -410,7 +433,7 @@ export function formatDoctor(d: DoctorReport): string {
     // to be current (e.g. launched via `npx -y ue-mcp@latest`).
     problems.push(
       `npm global is ${d.npmGlobal.version}, latest is ${latest}. The running server is fine, but the next launch via bare \`npx ue-mcp\` would be stale. ` +
-      `Run \`ue-mcp update\` (or npm i -g ue-mcp@latest).`,
+      `Resync ue-mcp via your project's normal update process (there is no \`ue-mcp update\` command in this fork).`,
     );
   }
   for (const cfg of d.bareNpxConfigs) {

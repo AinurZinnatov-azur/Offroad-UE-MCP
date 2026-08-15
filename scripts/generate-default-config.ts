@@ -18,28 +18,22 @@ import { assetTool } from "../src/tools/asset.js";
 import { blueprintTool } from "../src/tools/blueprint.js";
 import { levelTool } from "../src/tools/level.js";
 import { materialTool } from "../src/tools/material.js";
-import { animationTool } from "../src/tools/animation.js";
-import { landscapeTool } from "../src/tools/landscape.js";
-import { pcgTool } from "../src/tools/pcg.js";
 import { foliageTool } from "../src/tools/foliage.js";
 import { niagaraTool } from "../src/tools/niagara.js";
-import { audioTool } from "../src/tools/audio.js";
 import { widgetTool } from "../src/tools/widget.js";
 import { editorTool } from "../src/tools/editor.js";
 import { reflectionTool } from "../src/tools/reflection.js";
 import { gameplayTool } from "../src/tools/gameplay.js";
-import { gasTool } from "../src/tools/gas.js";
 import { networkingTool } from "../src/tools/networking.js";
-import { demoTool } from "../src/tools/demo.js";
-import { feedbackTool } from "../src/tools/feedback.js";
+import { statetreeTool } from "../src/tools/statetree.js";
 import type { ToolDef } from "../src/types.js";
 import { buildDefaults } from "../src/flow/loader.js";
 
 const ALL_TOOLS: ToolDef[] = [
   projectTool, assetTool, blueprintTool, levelTool, materialTool,
-  animationTool, landscapeTool, pcgTool, foliageTool, niagaraTool,
-  audioTool, widgetTool, editorTool, reflectionTool, gameplayTool,
-  gasTool, networkingTool, demoTool, feedbackTool,
+  foliageTool, niagaraTool,
+  widgetTool, editorTool, reflectionTool, gameplayTool,
+  networkingTool, statetreeTool,
 ];
 
 function generate(): string {

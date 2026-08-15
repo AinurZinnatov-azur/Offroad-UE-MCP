@@ -23,12 +23,14 @@ export interface AttachResult {
 }
 
 /**
- * Deploy the C++ bridge plugin to the target UE project.
+ * Azur fork: no-op wrapper kept for its callers' sake.
  *
- * Copies plugin source from plugin/ue_mcp_bridge/ into the target
- * project's Plugins/UE_MCP_Bridge/ directory (skipping build artifacts).
- * Also enables PythonScriptPlugin in the .uproject because the C++
- * bridge's `execute_python` handler calls into it at runtime.
+ * Upstream copied plugin source from plugin/ue_mcp_bridge/ into the target
+ * project's Plugins/UE_MCP_Bridge/ directory and wrote PythonScriptPlugin /
+ * UE_MCP_Bridge into the .uproject here. Both are disabled: .uproject is
+ * under version control and reviewed, and plugin copying is the project
+ * sync script's job now (see ensurePythonPlugin / ensureCppPluginEnabled
+ * below).
  */
 export function deploy(context: ProjectContext): DeployResult {
   const result: DeployResult = {
@@ -39,7 +41,6 @@ export function deploy(context: ProjectContext): DeployResult {
 
   try {
     result.pythonPluginEnabled = ensurePythonPlugin(context.projectPath!);
-    result.cppPluginDeployed = deployCppPlugin(context.projectPath!);
     result.cppPluginEnabled = ensureCppPluginEnabled(context.projectPath!);
   } catch (e) {
     result.error = e instanceof Error ? e.message : String(e);
@@ -65,20 +66,15 @@ export function deploySummary(r: DeployResult): string {
  * `Plugins/UE_MCP_Bridge/Source/` - so local forks/edits and
  * project-tracked bridge revisions are preserved. It only:
  *   - detects whether the bridge plugin is installed in the project
- *   - ensures PythonScriptPlugin is listed in the .uproject
- *   - ensures UE_MCP_Bridge is listed in the .uproject
  *   - reports plugin presence + version for a warning-level check
  *
- * Detection comes first, and a project without the plugin installed is
- * left byte-identical. Enabling a plugin that is not on disk turns the
- * project's next launch in Unreal into a missing-plugin prompt, and
- * PythonScriptPlugin is only enabled here because the bridge's
- * `execute_python` handler needs it, so it has no reason to be written
- * into a project the bridge is absent from.
+ * Azur fork: no longer writes PythonScriptPlugin / UE_MCP_Bridge into the
+ * .uproject (see ensurePythonPlugin / ensureCppPluginEnabled) - detection and
+ * reporting are all this does now.
  *
  * If the plugin is missing or a version mismatch is detected, callers
- * should surface that to the user and ask them to run `ue-mcp init`
- * or `ue-mcp deploy` explicitly.
+ * should surface that to the user; installing or upgrading the plugin is the
+ * project sync script's job, not this server's.
  */
 export function attach(context: ProjectContext): AttachResult {
   const result: AttachResult = {
@@ -128,11 +124,11 @@ export function attachSummary(r: AttachResult): string {
 
   if (!r.cppPluginPresent) {
     notes.push(
-      `UE_MCP_Bridge plugin NOT installed - run \`ue-mcp init <uproject>\` to deploy (packaged v${r.packagedVersion ?? "?"})`,
+      `UE_MCP_Bridge plugin NOT installed (packaged v${r.packagedVersion ?? "?"}) - install it via the project sync script.`,
     );
   } else if (r.versionMatch === false) {
     notes.push(
-      `bridge version mismatch - installed v${r.installedVersion}, packaged v${r.packagedVersion}. Source left untouched; run \`ue-mcp deploy <uproject>\` to upgrade.`,
+      `bridge version mismatch - installed v${r.installedVersion}, packaged v${r.packagedVersion}. Source left untouched; upgrade it via the project sync script.`,
     );
   } else if (r.versionMatch === true) {
     notes.push(`bridge v${r.installedVersion} present (source untouched)`);
@@ -171,148 +167,26 @@ function readUpluginVersion(upluginPath: string): string | null {
 }
 
 /* ------------------------------------------------------------------ */
-/*  PythonScriptPlugin - still needed for execute_python escape hatch */
+/*  .uproject writes - disabled in the Azur fork                      */
+/*                                                                    */
+/*  Upstream rewrote the whole .uproject file (PythonScriptPlugin +   */
+/*  UE_MCP_Bridge entries) on every server start. Here .uproject is   */
+/*  under version control and goes through review, so these are      */
+/*  no-ops; the plugins are enabled by hand, see spec                 */
+/*  2026-08-14-ue-mcp-integration-design.md. Plugin source copying    */
+/*  (former deployCppPlugin) is likewise removed - the sync script    */
+/*  owns that now.                                                    */
 /* ------------------------------------------------------------------ */
 
 function ensurePythonPlugin(uprojectPath: string): boolean {
-  const raw = fs.readFileSync(uprojectPath, "utf-8");
-  const root = JSON.parse(raw);
-
-  if (!root.Plugins) root.Plugins = [];
-
-  const already = root.Plugins.some(
-    (p: { Name?: string }) =>
-      p.Name?.toLowerCase() === "pythonscriptplugin",
-  );
-  if (already) return false;
-
-  root.Plugins.unshift({ Name: "PythonScriptPlugin", Enabled: true });
-  fs.writeFileSync(uprojectPath, JSON.stringify(root, null, "\t"));
-  return true;
-}
-
-/* ------------------------------------------------------------------ */
-/*  C++ Plugin deployment                                             */
-/* ------------------------------------------------------------------ */
-
-function deployCppPlugin(uprojectPath: string): boolean {
-  const projectDir = path.dirname(uprojectPath);
-  const pluginsDir = path.join(projectDir, "Plugins");
-
-  const sourcePluginDir = path.resolve(
-    selfDir(),
-    "..",
-    "plugin",
-    "ue_mcp_bridge",
-  );
-
-  if (!fs.existsSync(sourcePluginDir)) {
-    console.error(`[ue-mcp] C++ plugin source not found at ${sourcePluginDir}`);
-    return false;
-  }
-
-  const targetPluginDir = path.join(pluginsDir, "UE_MCP_Bridge");
-  let anyDeployed = false;
-
-  // Build outputs live in the deployed tree, not the source tree, so they are
-  // never copied and never pruned.
-  const artifactDirs = new Set(["Binaries", "Intermediate", "Saved"]);
-
-  // Windows and macOS keep the ORIGINAL casing of a file that already exists
-  // when it is rewritten, so `ue_mcp_bridge.uplugin` copied over a deployed
-  // `UE_MCP_Bridge.uplugin` leaves the deployed name unchanged. Comparing
-  // names case-sensitively then reads that file as "no longer in source" and
-  // deletes the plugin descriptor out from under UBT.
-  const caseInsensitiveFs = process.platform === "win32" || process.platform === "darwin";
-  const nameKey = (name: string): string => (caseInsensitiveFs ? name.toLowerCase() : name);
-
-  function copyRecursive(src: string, dest: string): void {
-    if (!fs.existsSync(dest)) {
-      fs.mkdirSync(dest, { recursive: true });
-    }
-
-    const sourceNames = new Set<string>();
-    for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
-      const srcPath = path.join(src, entry.name);
-      const destPath = path.join(dest, entry.name);
-
-      if (artifactDirs.has(entry.name)) {
-        continue;
-      }
-      sourceNames.add(nameKey(entry.name));
-
-      if (entry.isDirectory()) {
-        copyRecursive(srcPath, destPath);
-      } else {
-        const srcBytes = fs.readFileSync(srcPath);
-        let shouldWrite = true;
-        if (fs.existsSync(destPath)) {
-          const destBytes = fs.readFileSync(destPath);
-          shouldWrite = !srcBytes.equals(destBytes);
-        }
-        if (shouldWrite) {
-          fs.writeFileSync(destPath, srcBytes);
-          anyDeployed = true;
-        }
-      }
-    }
-
-    // Mirror, do not merge. A copy-only sync leaves a file that was deleted or
-    // renamed in plugin/ sitting in the deployed tree, where UBT still compiles
-    // it: splitting EngineStatus.cpp into its own module produced a link error
-    // for symbols defined twice, once from the new module and once from the
-    // stale copy. Also drop the intermediate objects for anything pruned, since
-    // UBT links whatever .obj files it finds from an earlier build.
-    for (const entry of fs.readdirSync(dest, { withFileTypes: true })) {
-      if (artifactDirs.has(entry.name) || sourceNames.has(nameKey(entry.name))) {
-        continue;
-      }
-      const stalePath = path.join(dest, entry.name);
-      fs.rmSync(stalePath, { recursive: true, force: true });
-      pruneIntermediates(entry.name);
-      anyDeployed = true;
-    }
-  }
-
-  /** Delete build products left behind by a source file that no longer exists. */
-  function pruneIntermediates(sourceFileName: string): void {
-    const intermediateRoot = path.join(targetPluginDir, "Intermediate");
-    if (!fs.existsSync(intermediateRoot) || !sourceFileName.endsWith(".cpp")) return;
-
-    const walk = (dir: string): void => {
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        const entryPath = path.join(dir, entry.name);
-        if (entry.isDirectory()) {
-          walk(entryPath);
-        } else if (entry.name.startsWith(`${sourceFileName}.`)) {
-          fs.rmSync(entryPath, { force: true });
-        }
-      }
-    };
-    walk(intermediateRoot);
-  }
-
-  copyRecursive(sourcePluginDir, targetPluginDir);
-  return anyDeployed;
+  // Azur fork: правка .uproject запрещена: файл под контролем и в ревью.
+  // Плагины включены вручную, см. spec 2026-08-14-ue-mcp-integration-design.md.
+  return false;
 }
 
 function ensureCppPluginEnabled(uprojectPath: string): boolean {
-  const raw = fs.readFileSync(uprojectPath, "utf-8");
-  const root = JSON.parse(raw);
-
-  if (!root.Plugins) root.Plugins = [];
-
-  const already = root.Plugins.some(
-    (p: { Name?: string }) => p.Name === "UE_MCP_Bridge",
-  );
-  if (already) return false;
-
-  root.Plugins.push({
-    Name: "UE_MCP_Bridge",
-    Enabled: true,
-  });
-  fs.writeFileSync(uprojectPath, JSON.stringify(root, null, "\t"));
-  return true;
+  // Azur fork: см. комментарий выше.
+  return false;
 }
 
 /* ------------------------------------------------------------------ */

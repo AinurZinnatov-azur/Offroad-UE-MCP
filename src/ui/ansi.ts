@@ -1,8 +1,8 @@
 /**
  * ANSI escape-code constants and tiny status helpers.
  *
- * Kept in one place so every interactive surface (init, resolve, hook-handler
- * diagnostics) renders consistent colours and icons.
+ * Kept in one place so every interactive surface renders consistent colours
+ * and icons.
  */
 
 export const RESET = "\x1b[0m";

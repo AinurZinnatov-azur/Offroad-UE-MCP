@@ -377,18 +377,19 @@ async function loadOne(
   // UEMCP::RegisterExternalHandler. Refuse to load if its minBridgeApi
   // exceeds the bridge ABI currently deployed in this project. We do NOT
   // hard-fail when bridgeApiVersion is unknown (no bridge deployed yet);
-  // a warning lets users see the manifest but the C++ side won't run
-  // until they `ue-mcp init`/`update` to deploy a bridge.
+  // a warning lets users see the manifest but the C++ side won't run until
+  // the project's sync script deploys/refreshes a bridge (Azur fork: bridge
+  // deployment is no longer a CLI action - see deployer.ts).
   if (manifest.nativeModule) {
     if (bridgeApiVersion === null) {
       warn(
         "plugin",
-        `${entry.name}: declares nativeModule but no UE_MCP_Bridge is deployed yet - run \`ue-mcp init\` or \`ue-mcp deploy\` to deploy the bridge before invoking its native actions`,
+        `${entry.name}: declares nativeModule but no UE_MCP_Bridge is deployed yet - deploy the bridge via the project sync script before invoking its native actions`,
       );
     } else if (manifest.nativeModule.minBridgeApi > bridgeApiVersion) {
       return skip(
         base,
-        `nativeModule requires bridge ABI >= ${manifest.nativeModule.minBridgeApi} (deployed bridge is ${bridgeApiVersion}). Run \`ue-mcp deploy\` to refresh the bridge.`,
+        `nativeModule requires bridge ABI >= ${manifest.nativeModule.minBridgeApi} (deployed bridge is ${bridgeApiVersion}). Refresh the bridge via the project sync script.`,
       );
     }
   }

@@ -1,8 +1,9 @@
 // #785: warn when the compiled bridge plugin is older than the plugin source.
 //
-// `npx ue-mcp update` refreshes the TypeScript side and the plugin SOURCE in
-// the project, but nothing recompiles the plugin. The running DLL can therefore
-// be arbitrarily old while the TS schema advertises handlers it does not have.
+// The project's sync script refreshes the TypeScript side and the plugin
+// SOURCE in the project, but nothing recompiles the plugin. The running DLL
+// can therefore be arbitrarily old while the TS schema advertises handlers it
+// does not have.
 // The symptom is an "Unknown method" error, which reads as "this feature is not
 // implemented yet" - one reporter spent a session hand-authoring around
 // handlers that were working fine, and nearly filed bugs for them.

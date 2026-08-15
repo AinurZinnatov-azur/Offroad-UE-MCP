@@ -74,20 +74,20 @@ describe("attach", () => {
     expect(result.installedVersion).toBeNull();
   });
 
-  it("enables the plugins once the bridge is really there", () => {
+  // Azur fork: .uproject is under version control and reviewed, so attach()
+  // no longer writes plugin entries into it even when the bridge is present -
+  // ensurePythonPlugin/ensureCppPluginEnabled are no-ops (see deployer.ts).
+  it("detects and reports the installed bridge without writing to .uproject", () => {
     const uproject = makeProject("WithBridge");
     installBridge(uproject, "9.9.9");
+    const before = fs.readFileSync(uproject, "utf-8");
 
     const result = attach(contextFor(uproject));
 
     expect(result.cppPluginPresent).toBe(true);
-    expect(result.cppPluginEnabled).toBe(true);
-    expect(result.pythonPluginEnabled).toBe(true);
-    const written = JSON.parse(fs.readFileSync(uproject, "utf-8")) as {
-      Plugins: Array<{ Name: string; Enabled: boolean }>;
-    };
-    expect(written.Plugins.map((p) => p.Name)).toContain("UE_MCP_Bridge");
-    expect(written.Plugins.map((p) => p.Name)).toContain("PythonScriptPlugin");
+    expect(result.cppPluginEnabled).toBe(false);
+    expect(result.pythonPluginEnabled).toBe(false);
+    expect(fs.readFileSync(uproject, "utf-8")).toBe(before);
     expect(result.installedVersion).toBe("9.9.9");
     expect(result.versionMatch).toBe(false);
   });

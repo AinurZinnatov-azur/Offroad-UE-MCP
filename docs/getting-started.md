@@ -129,24 +129,6 @@ npx ue-mcp build
 
 Stop the editor first. Pass a `.uproject` path if you're not in the project directory. AI agents can also trigger builds via `editor(action="build_project")`.
 
-## Unattended agent sessions
-
-If you set up the feedback prompt hook and then leave a long-running agent working, the elicitation approval prompt on `feedback(submit)` will stall the session waiting for you. For unattended runs, switch your personal feedback mode:
-
-```bash
-npx ue-mcp feedback mode defer          # or: auto-approve
-```
-
-This writes the preference to `~/.ue-mcp/state.json` (per-user, per-machine - it is not committed to the project). `defer` writes submissions to `~/.ue-mcp/pending-feedback/` for later review with `npx ue-mcp feedback list/show/approve/discard`. `auto-approve` posts directly without prompting. Both still run the credential and privacy scrubs.
-
-For a one-off agent run without changing the persisted preference, use the env var instead:
-
-```bash
-UE_MCP_FEEDBACK_MODE=defer npx ue-mcp ./MyGame.uproject
-```
-
-See [Feedback → modes](feedback.md#feedback-modes).
-
 ## Switching projects
 
 To point ue-mcp at a different `.uproject` without restarting your AI client, ask:

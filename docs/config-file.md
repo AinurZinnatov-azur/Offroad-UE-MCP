@@ -27,7 +27,7 @@ plugins: []        # npm packages that inject new actions
 | `ue-mcp:` | Project/server config block | [block reference](#ue-mcp-block-reference) below |
 | `tasks:` | Custom flow-engine task definitions | [Flows](flows.md) |
 | `flows:` | Custom multi-step flows | [Flows](flows.md) |
-| `plugins:` | npm packages injecting new actions into built-in categories | [Plugins](plugins-using.md) |
+| `plugins:` | npm packages injecting new actions into built-in categories | [Configuration → Plugins](configuration.md#plugins) |
 
 ## Config layering
 
@@ -90,6 +90,6 @@ Nothing stops you putting `context.strategy` in the tracked `ue-mcp.yml` as a pr
 
 - [Configuration](configuration.md) - MCP client setup, the C++ bridge, CLI subcommands, plugin deployment
 - [Flows](flows.md) - the `tasks:` and `flows:` engine in depth
-- [Plugins](plugins-using.md) - installing and using plugins declared in `plugins:`
+- [Configuration → Plugins](configuration.md#plugins) - installing and using plugins declared in `plugins:`
 - [Context strategy](configuration.md#context-strategy-full-lean-micro) - the `context` key, full / lean / micro
 - [Native Epic tools](configuration.md#native-epic-5-8-tools) - the `nativeTools` key
