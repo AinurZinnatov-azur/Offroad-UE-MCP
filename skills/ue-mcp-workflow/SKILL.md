@@ -5,7 +5,7 @@ description: Use when driving Unreal Engine editor via the ue-mcp MCP server. Co
 
 # ue-mcp workflow
 
-The `ue-mcp` MCP exposes 14 category tools (action-dispatch style) that drive a live Unreal Engine editor via a C++ bridge plugin. Every tool takes an `action` parameter.
+The `ue-mcp` MCP exposes 13 category tools (action-dispatch style) that drive a live Unreal Engine editor via a C++ bridge plugin, plus a separate YAML flow engine for multi-step workflows. Every category tool takes an `action` parameter.
 
 ## Start every session with a status check
 
