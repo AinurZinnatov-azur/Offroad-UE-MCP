@@ -1,12 +1,11 @@
 /**
  * Tracker for execute_python workaround calls, partitioned per editor session.
  *
- * The contents of this tracker are assembled into feedback(submit) payloads and
- * posted to a public issue tracker, and `clearWorkarounds()` fires on every
- * submit. While the stack was a single module-level array, both of those were
- * cross-project: a submit from one editor would carry another project's Python
- * source into a public issue, and would truncate the other editor's record on
- * the way out. So the stack is keyed by session (#817, plan item 6.4).
+ * The contents of this tracker are reported by project(execute_python_report).
+ * While the stack was a single module-level array it was cross-project: a
+ * report from one editor would carry another project's Python source, and
+ * clearing it would truncate the other editor's record on the way out. So the
+ * stack is keyed by session (#817, plan item 6.4).
  *
  * The key is the session's registry key (its normalized project root). A
  * context with no session resolves to the empty key, which is also the key the

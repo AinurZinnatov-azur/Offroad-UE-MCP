@@ -19,7 +19,6 @@
     "dist",
     "plugin",
     "skills",
-    "assets",
     "LICENSE",
     "README.md"
   ],
@@ -73,11 +72,9 @@
     "test:widget": "vitest run tests/smoke/widget.test.ts",
     "test:networking": "vitest run tests/smoke/networking.test.ts",
     "test:smoke": "node scripts/smoke-test.js",
-    "context-tax": "node scripts/context-tax.mjs",
     "generate": "tsx scripts/generate-default-config.ts",
     "generate:metadata": "tsx scripts/generate-tool-metadata.ts",
     "prepublishOnly": "npx tsc && tsx scripts/generate-default-config.ts && tsx scripts/generate-tool-metadata.ts",
-    "gen:epic-docs": "npx tsc && node scripts/gen-epic-docs.mjs",
     "prepare": "husky"
   },
   "dependencies": {
