@@ -193,29 +193,46 @@ function ensureCppPluginEnabled(uprojectPath: string): boolean {
 /*  Engine discovery (used by editor-control)                         */
 /* ------------------------------------------------------------------ */
 
+/**
+ * Characters allowed in an engine association before it may be used in a
+ * `reg query` command line: letters, digits, hyphen, underscore, dot. This
+ * covers both GUIDs (`0f3208c0-...`) and human-readable build names (`Azur`,
+ * `UE_5.5`) while rejecting anything a shell would treat specially - the
+ * association ultimately comes from `.uproject` (EngineAssociation), a value
+ * we do not fully trust.
+ */
+const SAFE_ENGINE_ASSOCIATION = /^[A-Za-z0-9._-]+$/;
+
 export function findEngineInstall(
   engineAssociation: string | null,
 ): string | null {
   if (!engineAssociation) return null;
   const normalizedAssociation = engineAssociation.replace(/^\{|\}$/g, "");
 
-  const guidRegex =
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  if (guidRegex.test(normalizedAssociation)) {
-    return findEngineByGuid(normalizedAssociation);
-  }
-
-  return findLauncherEngine(normalizedAssociation);
+  return (
+    findEngineInRegistry(normalizedAssociation) ??
+    findLauncherEngine(normalizedAssociation)
+  );
 }
 
-function findEngineByGuid(guid: string): string | null {
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(guid)) {
-    debug("deployer", `refusing registry lookup for non-GUID engine association '${guid}'`);
+/**
+ * `HKCU\SOFTWARE\Epic Games\Unreal Engine\Builds` is what Unreal itself reads
+ * to resolve an EngineAssociation to an install path, for both GUID-keyed
+ * launcher registrations and human-readable source-build names (e.g. a fork
+ * registered as `Azur` via `GenerateProjectFiles`/`SetupEditor`). There is
+ * nothing GUID-specific about the lookup, so a single function serves both.
+ */
+function findEngineInRegistry(association: string): string | null {
+  if (!SAFE_ENGINE_ASSOCIATION.test(association)) {
+    debug(
+      "deployer",
+      `refusing registry lookup for engine association '${association}': contains characters outside [A-Za-z0-9._-]`,
+    );
     return null;
   }
   try {
     const output = execSync(
-      `reg query "HKCU\\SOFTWARE\\Epic Games\\Unreal Engine\\Builds" /v "${guid}"`,
+      `reg query "HKCU\\SOFTWARE\\Epic Games\\Unreal Engine\\Builds" /v "${association}"`,
       { stdio: "pipe", encoding: "utf-8" },
     );
     const match = output.match(/REG_SZ\s+(.+)/);
@@ -224,7 +241,7 @@ function findEngineByGuid(guid: string): string | null {
       if (fs.existsSync(p)) return p;
     }
   } catch (e) {
-    debug("deployer", `no registry entry for GUID ${guid}`, e);
+    debug("deployer", `no registry entry for engine association '${association}'`, e);
   }
   return null;
 }
