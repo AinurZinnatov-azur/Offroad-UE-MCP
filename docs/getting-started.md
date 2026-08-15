@@ -13,24 +13,13 @@ UE-MCP lets you tell an AI assistant what you want done in Unreal. It can place 
 ## 1. Installation
 
 1. If your Unreal Editor is open, close it.
-2. `cd` into your project folder (the one with the `.uproject`).
-3. Run the wizard:
+2. Copy the C++ bridge plugin into `<YourProject>/Plugins/UE_MCP_Bridge/`.
+3. Enable `UE_MCP_Bridge` and `PythonScriptPlugin` in your `.uproject`.
+4. Point your MCP client at the server, passing the `.uproject` as a positional
+   argument (see [Manual configuration](#manual-configuration) below).
 
-   ```bash
-   npx ue-mcp init
-   ```
-
-The wizard then:
-
-1. Auto-detects your `.uproject`.
-2. Asks which **tool categories** to enable (`level`, `blueprint`, `material`, `niagara`, etc.), with one-line descriptions. Pre-checked on a fresh install; on re-init, prior opt-outs in `ue-mcp.yml`'s `ue-mcp.disable[]` are remembered.
-3. Copies the C++ bridge plugin into `<YourProject>/Plugins/UE_MCP_Bridge/`.
-4. Enables the plugins it needs in your `.uproject`: `UE_MCP_Bridge`, `PythonScriptPlugin`, plus any of `Niagara`, `PCG`, `GameplayAbilities`, `EnhancedInput` required by the categories you kept.
-5. Scaffolds an empty `ue-mcp.yml` (for custom flows) if missing.
-6. Detects installed MCP clients (Claude Code project + global, Claude Desktop, Cursor, Codex) and writes the config for each you confirm. Global/Desktop configs default unchecked since opting them in affects every project on the machine.
-7. Asks about **agent behavior** (all default off on fresh installs - blasting through with Enter adds no surprises): enable the `feedback(submit)` tool, install the Claude-Code-only PostToolUse hook that nudges the agent to offer feedback after `execute_python`, install bundled Claude Code workflow skills.
-8. If you opted into the feedback prompt hook, optionally runs the **GitHub OAuth device flow** so `feedback(submit)` can author issues as your real GitHub user (default `author="user"`). The token is cached at `~/.ue-mcp/auth.json` (mode 600) and reused. Skip if you don't want it now - you can run `npx ue-mcp auth` later, or call `feedback(submit)` with `author="bot"` to post anonymously instead.
-9. Writes the final `ue-mcp.yml` and prints a recap of every file or directory init touched. Per-machine state (e.g. the list of Claude Code settings files where the feedback hook was installed) is kept under `~/.ue-mcp/`, not in the project tree.
+The positional argument is what binds the server to your project. Without it
+the server starts unbound and can attach to whichever editor it finds first.
 
 ## 2. Open the Editor
 
@@ -91,7 +80,6 @@ Direct tool-call syntax also works:
 ```text
 level(action="get_outliner")
 asset(action="list", directory="/Game/")
-demo(action="step", stepIndex=1)
 reflection(action="reflect_class", className="StaticMeshActor")
 ```
 
@@ -143,7 +131,7 @@ Path resolution and the editor connection move as one. The connection to the pre
 
 ## Manual configuration
 
-If you'd rather skip `npx ue-mcp init`, edit the MCP client config yourself.
+Edit the MCP client config yourself:
 
 !!! tip "Use forward slashes on Windows"
     `C:/Users/...`, not `C:\Users\...`. Backslashes need escaping inside JSON.
@@ -209,5 +197,4 @@ The first run auto-deploys the C++ plugin. To deploy explicitly: `npx ue-mcp dep
 - **[Flows](flows.md)** - chain actions into reusable YAML workflows with rollback and retries
 - **[Architecture](architecture.md)** - what's actually happening when you call a tool
 - **[Configuration](configuration.md)** - `ue-mcp.yml` options and per-client config
-- **[Neon Shrine Demo](neon-shrine-demo.md)** - guided 19-step procedural scene build
 - **[Troubleshooting](troubleshooting.md)** - connection errors, build errors, asset path errors

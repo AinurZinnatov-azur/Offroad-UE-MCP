@@ -59,7 +59,6 @@ nav:
   - Getting Started: getting-started.md
   - Architecture: architecture.md
   - Tool Reference: tool-reference.md
-  - Native Tools: native-tools.md
   - Handler Conventions: handler-conventions.md
   - Widgets:
     - widgets.md
@@ -72,6 +71,5 @@ nav:
     - PIE Studio: pie-record-replay.md
   - Configuration: configuration.md
   - ue-mcp.yml Reference: config-file.md
-  - Neon Shrine Demo: neon-shrine-demo.md
   - Troubleshooting: troubleshooting.md
   - Development: development.md

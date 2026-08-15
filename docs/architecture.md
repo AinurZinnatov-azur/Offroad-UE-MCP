@@ -27,13 +27,11 @@ The server creates an `McpServer` instance (from `@modelcontextprotocol/sdk`), r
 | `types.ts` | `ToolDef`, `ActionSpec`, `categoryTool()` factory |
 | `schemas.ts` | Shared Zod schemas - `Vec3`, `Rotator`, `Color`, `Quat` |
 | `errors.ts` | `McpError` class with `ErrorCode` enum for structured error handling |
-| `deployer.ts` | First-run deployment: copy plugin, mutate `.uproject` |
+| `deployer.ts` | Locates the engine install and reports the plugin's deployment state |
 | `editor-control.ts` | Start/stop/restart the Unreal Editor process |
 | `instructions.ts` | AI-facing server instructions (embedded documentation) |
-| `auth.ts` | GitHub OAuth device flow + `~/.ue-mcp/auth.json` token cache (default authorship path for feedback issues) |
-| `github-app.ts` | GitHub App auth used as the bot fallback when OAuth isn't authorized |
 | `flow/` | Flow engine (registry, loader, task factory, HTTP server) - see [Flows](flows.md) |
-| `build-cli.ts` / `context-cli.ts` / `doctor.ts` | CLI subcommands (`npx ue-mcp build`, `context`, `doctor`) |
+| `build-cli.ts` / `context-cli.ts` / `doctor.ts` | CLI subcommands (`build`, `context`, `doctor`) |
 
 ### Tool Registration Pattern
 

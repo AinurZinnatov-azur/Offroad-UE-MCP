@@ -1,6 +1,6 @@
 # Tool Reference
 
-This page lists ue-mcp's own category tools and actions. For the official Unreal 5.8 tools that ue-mcp wraps (surfaced inside these same categories), see [Native Tools](native-tools.md).
+This page lists ue-mcp's own category tools and actions.
 
 UE-MCP exposes **<!-- count:tools -->13<!-- /count --> category tools** covering **<!-- count:actions -->580+<!-- /count --> actions**, plus a `flow` tool for running multi-step YAML workflows. Every category tool takes an `action` parameter that selects the operation, plus action-specific parameters.
 

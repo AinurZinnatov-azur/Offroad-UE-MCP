@@ -57,7 +57,6 @@ And a **plugin system** that lets npm packages inject new actions into the exist
 - **[Flows](flows.md)** - Multi-step YAML workflows, custom tasks, hooks, rollback
 - **[Plugins](configuration.md#plugins)** - npm packages that inject new actions into existing categories
 - **[Configuration](configuration.md)** - `ue-mcp.yml` and MCP client config
-- **[Neon Shrine Demo](neon-shrine-demo.md)** - 19-step procedural scene walkthrough
 - **[Troubleshooting](troubleshooting.md)** - Connection issues, build issues, asset path issues
 - **[Development](development.md)** - Building from source, testing, contributing
 - **[Handler Conventions](handler-conventions.md)** - Idempotency and rollback rules for C++ handlers

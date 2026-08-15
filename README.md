@@ -17,25 +17,18 @@ flowchart LR
     MCP -->|direct fs| FS[Config INI<br/>C++ Headers<br/>Asset Listing]
 ```
 
-Blueprints, materials, levels, actors, animation, VFX, landscape, PCG, foliage, audio, UI, physics, navigation, AI, StateTree, GAS, networking, sequencer, build pipeline - all programmable through natural language.
+Blueprints, materials, levels, actors, VFX, foliage, UI, physics, navigation, AI, StateTree, networking, build pipeline - all programmable through natural language.
 
 Filesystem reads (INI config, C++ headers, asset listing) work with the editor closed, so an agent can explore the project before anything is running.
 
 ## Quick Start
 
-```bash
-npx ue-mcp init
-```
+1. Copy `plugin/ue_mcp_bridge/` into `<YourProject>/Plugins/UE_MCP_Bridge/`.
+2. Enable `UE_MCP_Bridge` and `PythonScriptPlugin` in your `.uproject`.
+3. Point your MCP client at the server, passing the `.uproject` as a
+   positional argument (see the config block below).
 
-The interactive setup will:
-
-1. Find your `.uproject` (auto-detects in current directory)
-2. Let you choose which tool categories to enable
-3. Deploy the C++ bridge plugin to your project
-4. Enable required UE plugins (Niagara, PCG, GAS, etc.)
-5. Detect and configure your MCP client (Claude Code, Claude Desktop, Cursor, Codex)
-
-Restart the editor once after setup to load the bridge plugin. To update later: `npx ue-mcp update`
+Restart the editor once after setup to load the bridge plugin.
 
 Then talk to your AI in plain English:
 
@@ -68,17 +61,6 @@ If you prefer to configure manually, add to your MCP client config:
   }
 }
 ```
-
-## See It Work
-
-UE-MCP ships a built-in 19-step demo that builds a complete procedural scene - landscape, PCG scatter, Niagara VFX, materials, lighting, and a playable blueprint - entirely through the bridge:
-
-```
-demo(action="step", stepIndex=1)   ... through 19
-demo(action="cleanup")             restores the level
-```
-
-Nothing is pre-authored. Every asset in the scene is created by the agent at runtime. Full walkthrough: [Neon Shrine Demo](https://ue-mcp.com/docs/neon-shrine-demo/).
 
 ## What Can It Do?
 

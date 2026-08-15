@@ -430,14 +430,12 @@ The beacon flow is defined in `src/flow/loader.ts` (compiled into `dist/`). User
 
 ### Neon Shrine
 
-A 19-step procedural scene driven through the bridge's `demo.step` handler. Each step invokes `demo(action="step", stepIndex=N)` for `N` in `1..19`. Output lands at `/Game/Demo/DemoLevel`. The matching `neon_shrine_cleanup` flow wipes the demo content and parks the editor on `/Game/MCP_Home` so you're not stranded on Untitled.
 
 ```
 flow(action="run", flowName="neon_shrine")
 flow(action="run", flowName="neon_shrine_cleanup")
 ```
 
-For a step-by-step walkthrough of what each demo step builds, see the [Neon Shrine Demo](neon-shrine-demo.md) page.
 
 ---
 

@@ -1,6 +1,6 @@
 # The `ue-mcp.yml` config file
 
-`ue-mcp.yml` sits next to your `.uproject` and declares your project's ue-mcp surface: which tool categories are on, the content roots to search, the optional HTTP flow server, the context-seeding strategy, and your custom `tasks:` and `flows:`. `npx ue-mcp init` creates and maintains it, but it is plain YAML with nothing the server treats as opaque, so hand-editing is expected.
+`ue-mcp.yml` sits next to your `.uproject` and declares your project's ue-mcp surface: which tool categories are on, the content roots to search, the optional HTTP flow server, the context-seeding strategy, and your custom `tasks:` and `flows:`. It is plain YAML with nothing the server treats as opaque, so hand-editing is expected.
 
 It is also just one file in a deep-merged stack. This page is the reference for the file itself: its anatomy, how the layers merge, where each kind of setting belongs, and every key. For getting the server running (MCP client config, the C++ bridge, CLI subcommands), see [Configuration](configuration.md).
 
@@ -13,7 +13,6 @@ ue-mcp:            # project-level server config (detailed below)
   version: 1
   contentRoots: [/Game/, /MyPlugin/]
   disable: [gas, networking]
-  nativeTools: { enabled: true, exclude: [animation] }
   http: { enabled: false }
   context: { strategy: full }   # full (default) | lean | micro
 
@@ -56,11 +55,11 @@ The rule of thumb:
 |---|---|---|
 | `version`, `contentRoots`, `http`, `tasks`, `flows`, `plugins` | **Project** `ue-mcp.yml` (tracked) | The whole team needs the same value. |
 | `context.strategy` | **User-global** `~/.ue-mcp/config.yml`, or **local** `ue-mcp.local.yml` | A token-budget preference. An artist and a developer legitimately want different values. |
-| `disable`, `nativeTools` | Either | A project *may* ship a shared default (this project has no GAS, so disable it for everyone), and any developer overrides it in their user or local layer. |
+| `disable` | Either | A project *may* ship a shared default (this project has no foliage, so disable it for everyone), and any developer overrides it in their user or local layer. |
 | `bridge.port` | **Project** `ue-mcp.yml` when the whole team wants a known port; **local** `ue-mcp.local.yml` when one machine needs one | A port is a machine fact as much as a project one. Both the client and the plugin read whichever layer wins, so the two agree either way. |
 | `bridge.host`, `editor.path`, `editor.buildToolPath` | **Local** `ue-mcp.local.yml` | Absolute paths and hostnames are machine facts. Committing one puts every collaborator on your engine install. |
 
-Nothing stops you putting `context.strategy` in the tracked `ue-mcp.yml` as a project default - a later user or local layer simply overrides it. What is deliberately kept out of every yml file is machine **state** the tool writes for itself (installed-hook paths, feedback mode); that lives in `~/.ue-mcp/state.json` (see the callout under the block reference).
+Nothing stops you putting `context.strategy` in the tracked `ue-mcp.yml` as a project default - a later user or local layer simply overrides it. What is deliberately kept out of every yml file is machine **state** the server writes for itself; that lives in `~/.ue-mcp/state.json` (see the callout under the block reference).
 
 ## `ue-mcp:` block reference
 
@@ -69,7 +68,6 @@ Nothing stops you putting `context.strategy` in the tracked `ue-mcp.yml` as a pr
 | `version` | `1` | `1` | Schema version; required. Set automatically by init. |
 | `contentRoots` | `string[]` | `["/Game/"]` | Content paths to search when using `asset(action="search")`. Add plugin content roots here if your project uses plugins with their own assets. |
 | `disable` | `string[]` | `[]` | Tool categories to disable. Disabled categories are not registered with the MCP server, reducing context noise for the AI. Use `"feedback"` here to opt out of the feedback tool entirely. |
-| `nativeTools` | `object` | `{ enabled: true }` | Native (Epic 5.8 ToolsetRegistry) tool surfacing. `enabled` (bool, default `true`) turns the whole feature on/off; when off, only the `epic` discovery gateway remains. `exclude` (`string[]`) names ue-mcp categories that should not be enriched with Epic tools (they stay reachable via `epic(call_tool)`). See [Native Epic tools](configuration.md#native-epic-5-8-tools). |
 | `bridge` | `object` | `undefined` (port derived from the project path) | Editor bridge WebSocket. `port` (integer `1-65535`) pins the port instead of deriving it from the project root path. Both halves read it: the client connects there, and the C++ plugin listens there. A port already in use makes the plugin walk upward, warn, and publish where it landed in `port.json`, which the client follows. `host` (string, default `127.0.0.1`) is where the client reaches this project's bridge, for a non-standard topology; it is the per-project form of `UE_MCP_HOST`. See [Pinning the port](configuration.md#pinning-the-port). |
 | `editor` | `object` | `undefined` (the engine the project's `EngineAssociation` names) | Which engine THIS project uses. `path` is the editor binary and `buildToolPath` is `Build.bat` / `Build.sh`. Per-project forms of `UE_EDITOR_PATH` and `UE_BUILD_TOOL_PATH`, which matter once one server drives two projects on two engine versions: a single environment variable puts both through one binary. Usually belongs in the untracked `ue-mcp.local.yml`, since an engine path is a machine fact. |
 | `env` | `string` | `undefined` | Which `ue-mcp.{env}.yml` overlay this project merges. The per-project form of `UE_MCP_ENV`; the variable still wins and still applies to every project at once. |
@@ -79,7 +77,7 @@ Nothing stops you putting `context.strategy` in the tracked `ue-mcp.yml` as a pr
 
 !!! info "Config vs. machine state - two homes under `~/.ue-mcp/`"
     - `~/.ue-mcp/config.yml` - your per-user **config** layer (see [Config layering](#config-layering)). Hand-edited. Personal defaults applied across every project.
-    - `~/.ue-mcp/state.json` - machine **state** the tool writes and you never hand-edit: absolute paths to the Claude Code settings files where the feedback hook was installed, plus your feedback-mode preference. Maintained by `npx ue-mcp init` / `npx ue-mcp uninstall-hooks` / `npx ue-mcp feedback mode`.
+    - `~/.ue-mcp/state.json` - machine **state** the server writes and you never hand-edit.
 
 !!! tip "Migrating from older versions"
     - Pre-1.0.29 used `.ue-mcp.json` for the project config. On first load it is migrated into `ue-mcp.yml` (project fields) + `~/.ue-mcp/state.json` (machine state), then removed.
@@ -92,4 +90,3 @@ Nothing stops you putting `context.strategy` in the tracked `ue-mcp.yml` as a pr
 - [Flows](flows.md) - the `tasks:` and `flows:` engine in depth
 - [Configuration → Plugins](configuration.md#plugins) - installing and using plugins declared in `plugins:`
 - [Context strategy](configuration.md#context-strategy-full-lean-micro) - the `context` key, full / lean / micro
-- [Native Epic tools](configuration.md#native-epic-5-8-tools) - the `nativeTools` key

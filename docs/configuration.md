@@ -2,7 +2,7 @@
 
 ## MCP Client Configuration
 
-The easiest way to configure UE-MCP is to run `npx ue-mcp init` - it detects your MCP clients and writes the config automatically.
+UE-MCP is configured through `ue-mcp.yml` next to your `.uproject` and your MCP client's own config file.
 
 ### Manual Configuration
 
@@ -85,25 +85,22 @@ Multi-editor needs a bridge built from the current plugin source in each project
 **The CLI takes a target too.** Every one-shot subcommand accepts `--editor <name-or-path>`, resolved as a session name first and a project path second:
 
 ```bash
-npx ue-mcp deploy --editor Beta
 npx ue-mcp build --editor Beta
 npx ue-mcp doctor --editor Beta
 npx ue-mcp context lean --editor Beta
-npx ue-mcp feedback list --editor Beta
 ```
 
 The name is the one `project(action="list_editors")` reports, read back from the argv in your MCP client config, so a name means the same editor on the command line that it means in a tool call. Without the flag every subcommand behaves exactly as it did: positional path first, then the project in the current directory.
 
 ## Project Configuration (`ue-mcp.yml`)
 
-Project config lives in `ue-mcp.yml` next to your `.uproject`, tracked in git so every collaborator shares the same surface. `npx ue-mcp init` scaffolds and maintains it.
+Project config lives in `ue-mcp.yml` next to your `.uproject`, tracked in git so every collaborator shares the same surface.
 
 ```yaml
 ue-mcp:
   version: 1
   contentRoots: [/Game/, /MyPlugin/]
-  disable: [gas]
-  nativeTools: { enabled: true }
+  disable: [foliage]
   http: { enabled: false }
   context: { strategy: full }
 tasks: {}
@@ -111,17 +108,7 @@ flows: {}
 plugins: []
 ```
 
-The file is one layer in a deep-merged stack (user-global → project → env → local → env vars). For the full anatomy, the layer cascade, where each setting belongs, and every `ue-mcp:` key, see the dedicated **[ue-mcp.yml Reference](config-file.md)**. The behavioral deep-dives for two of its keys live below: [Native Epic tools](#native-epic-5-8-tools) (`nativeTools`) and [Context strategy](#context-strategy-full-lean-micro) (`context`).
-
-### Native Epic 5.8 tools
-
-Unreal Engine 5.8 ships an experimental AI Toolset Registry (the plugin behind Unreal's own MCP server). ue-mcp reaches that registry in-process and surfaces every official toolset as first-class actions inside the matching ue-mcp category - Epic's GAS tools appear in `gas`, Niagara in `niagara`, and so on - so an agent discovers them in context. Toolsets with no natural home are reachable through the `epic` gateway (`status` / `list_toolsets` / `describe_toolset` / `call_tool`).
-
-- **On by default.** `npx ue-mcp init` includes a "Native Unreal tools (Epic 5.8)" page where you enable the feature and optionally exclude specific categories. The choice is written to `nativeTools` in `ue-mcp.yml`.
-- **Requires UE 5.8+** with the `ToolsetRegistry` plugin (and the toolset plugins you want) enabled in your project. On older engines or when the plugin is absent, enrichment is skipped and `epic(status)` reports `available: false`.
-- **Deterministic surface.** The catalog is sourced from the live editor when connected, falling back to a per-project cache and then a snapshot baked into the ue-mcp package, so the wrapped tools appear even on a cold first start and match the generated [tool reference](tool-reference.md) (both are built from the same snapshot). The 🧩 badge in the tool reference marks every wrapped official tool.
-
-To turn it off entirely, set `nativeTools.enabled: false` (the `epic` gateway stays available). To keep it on but drop a noisy domain, add that category to `nativeTools.exclude`.
+The file is one layer in a deep-merged stack (user-global → project → env → local → env vars). For the full anatomy, the layer cascade, where each setting belongs, and every `ue-mcp:` key, see the dedicated **[ue-mcp.yml Reference](config-file.md)**. The behavioral deep-dive for one of its keys lives below: [Context strategy](#context-strategy-full-lean-micro) (`context`).
 
 ### User-machine state (`~/.ue-mcp/`)
 
@@ -129,11 +116,22 @@ Machine-specific state that ue-mcp commands write but you wouldn't hand-edit liv
 
 | Path | What |
 |------|------|
-| `~/.ue-mcp/state.json` | Two things: (a) per-project `installedHooks` - absolute paths of every Claude Code `settings.json` where ue-mcp installed the feedback PostToolUse hook, keyed by absolute project root; (b) `preferences.feedback.mode` - your personal default for the feedback approval mode (`interactive` / `auto-approve` / `defer`). Maintained by `npx ue-mcp init`, `npx ue-mcp uninstall-hooks`, and `npx ue-mcp feedback mode`. |
-| `~/.ue-mcp/auth.json` | Cached GitHub OAuth token for `feedback(submit)` author=user mode. Mode 600. Written by `npx ue-mcp auth`. |
-| `~/.ue-mcp/pending-feedback/<id>.json` | Submissions captured while `feedback mode` is `defer`. Acted on with `npx ue-mcp feedback list/approve/discard`. |
+| `~/.ue-mcp/state.json` | Per-project machine state the server writes and you never hand-edit. |
 
 These files never need to be in your project tree or in version control.
+
+## CLI Subcommands
+
+`npx ue-mcp` exposes a few utility subcommands beyond the default MCP server entry:
+
+| Command | Description |
+|---------|-------------|
+| `npx ue-mcp doctor` | Report what the server can see: project, engine, bridge port, plugin freshness, editor state. |
+| `npx ue-mcp build` | Build the project C++ code using Unreal Build Tool. Stop the editor first. |
+| `npx ue-mcp context [full\|lean\|micro]` | Read or set the [context strategy](#context-strategy-full-lean-micro) in `ue-mcp.yml`. No argument prints the current strategy. |
+| `npx ue-mcp version` | Print the server version. |
+
+Every subcommand above also accepts `--editor <name-or-path>` to pick which of several editors it acts on. See [Several Editors From One Server](#several-editors-from-one-server).
 
 ## Plugins
 
@@ -162,12 +160,12 @@ For example, a plugin that declares `uePluginDependency: SomePlugin` will report
 
 ## Context strategy (full, lean, micro)
 
-Everything the server injects at session start - the `initialize` instructions plus the whole `tools/list` payload (names, descriptions, and parameter schemas) - is the "context tax". Three strategies trade that seed cost against how many discovery round-trips an agent makes. Measure the tax on your own project with `npm run context-tax` (set `ANTHROPIC_API_KEY` for exact token counts).
+Everything the server injects at session start - the `initialize` instructions plus the whole `tools/list` payload (names, descriptions, and parameter schemas) - is the "context tax". Three strategies trade that seed cost against how many discovery round-trips an agent makes.
 
 | Strategy | Seed (test project) | What's advertised | Cost to use |
 |----------|--------------------|-------------------|-------------|
-| **`full`** (default) | ~45k tokens | all 22 category tools, every action + parameter inline | zero discovery calls |
-| **`lean`** | ~23k tokens | the same 22 tools with their validated `action` enums, but descriptions collapsed to a summary; a `catalog` tool (`search` / `describe` / `list_categories`) and a per-category `describe` action serve the details on demand | ~1 round-trip to learn a category |
+| **`full`** (default) | ~45k tokens | all 13 category tools, every action + parameter inline | zero discovery calls |
+| **`lean`** | ~23k tokens | the same 13 tools with their validated `action` enums, but descriptions collapsed to a summary; a `catalog` tool (`search` / `describe` / `list_categories`) and a per-category `describe` action serve the details on demand | ~1 round-trip to learn a category |
 | **`micro`** | ~1k tokens | a single `tools` gateway - `list_categories`, `describe`, and `call` - fronting every category; nothing else | discovery for everything |
 
 - **full** is best when the agent should see the entire surface up front and you are not token-constrained.
@@ -183,7 +181,7 @@ npx ue-mcp context micro     # one gateway tool fronts everything
 npx ue-mcp context           # show the current strategy
 ```
 
-`npx ue-mcp init` also has a **Context strategy** page. Or edit `ue-mcp.yml` directly:
+Edit `ue-mcp.yml` directly:
 
 ```yaml
 ue-mcp:
@@ -287,28 +285,8 @@ The C++ bridge plugin enables these UE plugins (adding them to `.uproject` if mi
 
 - `PythonScriptPlugin` - for `editor(action="execute_python")`
 - `EnhancedInput` - for input action/mapping creation
-- `GameplayAbilities` - for GAS tools
 - `Niagara` - for VFX tools
-- `PCG` - for procedural generation tools
 
-## CLI Subcommands
-
-`npx ue-mcp` exposes a few utility subcommands beyond the default MCP server entry:
-
-| Command | Description |
-|---------|-------------|
-| `npx ue-mcp init` | Interactive setup wizard. Deploys the C++ bridge plugin, writes MCP client configs, scaffolds `ue-mcp.yml`, optionally installs Claude Code skills + feedback prompt hook, optionally runs the GitHub OAuth device flow. Migrates any legacy `.ue-mcp.json` / `ue-mcp.local.yml` it finds. |
-| `npx ue-mcp update` | Check npm for the latest version and install it. Pass `--deploy` to also redeploy the plugin sources. |
-| `npx ue-mcp deploy` | Copy the C++ bridge plugin sources into the project. Use after `ue-mcp update` or to force a redeploy. |
-| `npx ue-mcp build` | Build the project C++ code using Unreal Build Tool. Stop the editor first. |
-| `npx ue-mcp auth` | Run the GitHub device flow standalone so `feedback(submit)` can author issues as your real GitHub user. Same step that lives inside `init`; use this if you skipped it at init time. |
-| `npx ue-mcp uninstall-hooks` | Remove the feedback PostToolUse hook from every Claude Code settings file recorded for this project in `~/.ue-mcp/state.json`. |
-| `npx ue-mcp plugin install <name>` | Install a ue-mcp plugin from npm and register it in `ue-mcp.yml`. See [Configuration → Plugins](#plugins). |
-| `npx ue-mcp plugin uninstall <name>` | Inverse of install. |
-| `npx ue-mcp plugin create <name>` | Scaffold a new plugin package. See [Configuration → Plugins](#plugins). |
-| `npx ue-mcp context [full\|lean\|micro]` | Read or set the [context strategy](#context-strategy-full-lean-micro) in `ue-mcp.yml`. No argument prints the current strategy. |
-
-Every subcommand above also accepts `--editor <name-or-path>` to pick which of several editors it acts on. See [Several Editors From One Server](#several-editors-from-one-server).
 
 ## Editor Lifecycle
 
