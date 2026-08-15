@@ -33,7 +33,7 @@ The server creates an `McpServer` instance (from `@modelcontextprotocol/sdk`), r
 | `auth.ts` | GitHub OAuth device flow + `~/.ue-mcp/auth.json` token cache (default authorship path for feedback issues) |
 | `github-app.ts` | GitHub App auth used as the bot fallback when OAuth isn't authorized |
 | `flow/` | Flow engine (registry, loader, task factory, HTTP server) - see [Flows](flows.md) |
-| `init.ts` / `update.ts` / `resolve.ts` / `hook-handler.ts` | CLI subcommands (`npx ue-mcp init`, `update`, `resolve`, `hook`) |
+| `build-cli.ts` / `context-cli.ts` / `doctor.ts` | CLI subcommands (`npx ue-mcp build`, `context`, `doctor`) |
 
 ### Tool Registration Pattern
 

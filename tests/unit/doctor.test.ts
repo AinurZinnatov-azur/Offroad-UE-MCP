@@ -9,7 +9,6 @@ const stripAnsi = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
 function baseReport(over: Partial<DoctorReport> = {}): DoctorReport {
   return {
     selfVersion: "1.0.78",
-    registryLatest: "1.0.78",
     npmGlobal: { version: "1.0.78", dir: "/g/ue-mcp" },
     localShadow: null,
     effectiveNpx: "1.0.78",
@@ -139,45 +138,31 @@ describe("parseServerInvocation", () => {
 });
 
 describe("formatDoctor verdict", () => {
-  it("reports aligned when global, npx, and the target server are all latest", () => {
+  // Azur fork: doctor no longer checks the npm registry (no `registryLatest`),
+  // so the verdict can only compare local version sources against each other -
+  // it can no longer tell a running/global version is "behind" some external
+  // "latest" it never fetches. The registry-comparison tests that used to live
+  // here were removed with that check.
+
+  it("reports aligned when global, npx, and the target server all agree", () => {
     const out = stripAnsi(formatDoctor(baseReport({
       runningServers: [{ pid: 1, version: "1.0.78", script: "x", project: "C:/proj/Vale", servesTarget: true }],
     })));
     expect(out).toContain("Everything aligned");
   });
 
-  it("does NOT report aligned when npm global is behind latest", () => {
-    // The running server is current, but the global is stale - a bare
-    // `npx ue-mcp` would launch an old version next time. (#550 verdict fix)
+  it("flags a project-local shadow unconditionally, regardless of its version", () => {
+    // The shadow is a problem because it silently overrides the global
+    // install (#550) - that's true even if the shadow's version happens to
+    // equal every other version source, so this must not depend on a registry
+    // comparison to fire.
     const out = stripAnsi(formatDoctor(baseReport({
-      npmGlobal: { version: "1.0.77", dir: "/g/ue-mcp" },
-      effectiveNpx: "1.0.77",
+      localShadow: { version: "1.0.78", dir: "/proj/node_modules/ue-mcp" },
+      effectiveNpx: "1.0.78",
       runningServers: [{ pid: 1, version: "1.0.78", script: "x", project: "C:/proj/Vale", servesTarget: true }],
     })));
     expect(out).not.toContain("Everything aligned");
-    expect(out).toContain("npm global is 1.0.77");
-  });
-
-  it("flags a stale target server as not aligned", () => {
-    const out = stripAnsi(formatDoctor(baseReport({
-      runningServers: [{ pid: 9, version: "1.0.60", script: "x", project: "C:/proj/Vale", servesTarget: true }],
-    })));
-    expect(out).not.toContain("Everything aligned");
-    expect(out).toContain("pid 9");
-  });
-
-  it("does not call a prerelease install stale for being ahead of the stable line", () => {
-    // registryLatest is the `latest` dist-tag, which is the stable line. A
-    // tester on a prerelease is ahead of it, not behind it, and must not be
-    // told to update onto an older release.
-    const out = stripAnsi(formatDoctor(baseReport({
-      selfVersion: "1.1.0-beta.2",
-      npmGlobal: { version: "1.1.0-beta.2", dir: "/g/ue-mcp" },
-      effectiveNpx: "1.1.0-beta.2",
-      runningServers: [{ pid: 1, version: "1.1.0-beta.2", script: "x", project: "C:/proj/Vale", servesTarget: true }],
-    })));
-    expect(out).toContain("Everything aligned");
-    expect(out).not.toContain("behind latest");
+    expect(out).toContain("shadows the global install");
   });
 
   it("does not let a server for another project produce a false aligned", () => {

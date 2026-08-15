@@ -7,7 +7,7 @@
 
 **Unreal Engine Model Context Protocol Server** - gives AI assistants deep read/write access to the Unreal Editor through <!-- count:tools -->13<!-- /count --> category tools covering <!-- count:actions -->580+<!-- /count --> actions, plus a YAML flow engine for multi-step workflows and an npm plugin system for extending the surface.
 
-On UE 5.8+ it also wraps Epic's entire native AI Toolset Registry - 830 official Unreal tools, called in-process and surfaced as `epic_*` actions in the matching category: Sequencer in `animation`, PCG in `pcg`, static meshes in `asset`.
+On UE 5.8+ it also wraps Epic's entire native AI Toolset Registry - 830 official Unreal tools, called in-process and surfaced as `epic_*` actions in the matching category, e.g. static meshes in `asset`.
 
 ```mermaid
 flowchart LR
@@ -159,7 +159,6 @@ The package ships skills that teach agents the non-obvious parts of driving the 
 | `ue-mcp-blueprint` | Graph authoring, node discovery, pin wiring, compile loops |
 | `ue-mcp-niagara` | Emitter/module stack authoring and renderer setup |
 | `ue-mcp-native-cpp` | Writing and building native C++ against the bridge |
-| `ue-mcp-epic-routing` | When to route to the `epic` toolsets vs native handlers |
 
 ## Safety
 

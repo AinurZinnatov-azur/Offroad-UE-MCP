@@ -151,15 +151,12 @@ At server start, ue-mcp resolves each entry against the project's `node_modules/
 - The package must already be installed under `<project>/node_modules/`. Use `ue-mcp plugin install <name>` to add an entry **and** run `npm install --save` in one step.
 - Plugins are loaded only when the server boots - edit the array and restart your MCP client (`/mcp` in Claude Code).
 - A plugin that fails validation is skipped with a loud warning. Other plugins keep loading; the host tools are never partially mutated.
-- Use the `plugins` tool to introspect the loaded set:
-  - `plugins(action="list")` - name, version, prefix, status, injected count, host UE plugin presence.
-  - `plugins(action="describe", name="<package>")` - full detail including injected actions, knowledge files, and flows.
 
 Order matters: earlier entries win on inter-plugin action-name collisions. A plugin action can never overwrite a built-in.
 
 ### Host UE plugin dependencies
 
-A plugin can declare `uePluginDependency: <PluginName>` in its `ue-mcp.plugin.yml`. The MCP server checks the project's `.uproject` for `Plugins[].Name == "<PluginName>"` and exposes the result as `uePluginPresent` in `plugins(action="list")`. The npm side loads regardless - the flag is a signal that the host UE plugin needs to be enabled before the injected actions will actually run.
+A plugin can declare `uePluginDependency: <PluginName>` in its `ue-mcp.plugin.yml`. The MCP server checks the project's `.uproject` for `Plugins[].Name == "<PluginName>"` and tracks the result as `uePluginPresent`. The npm side loads regardless - the flag is a signal that the host UE plugin needs to be enabled before the injected actions will actually run.
 
 For example, a plugin that declares `uePluginDependency: SomePlugin` will report `uePluginPresent: false` until `SomePlugin` is added to `<Project>.uproject`'s `Plugins` array and the C++ modules are built.
 

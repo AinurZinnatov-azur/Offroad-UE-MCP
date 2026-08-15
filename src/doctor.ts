@@ -23,7 +23,6 @@ const YELLOW = "\x1b[33m";
 
 export interface DoctorReport {
   selfVersion: string;            // the ue-mcp currently executing this command
-  registryLatest: string | null;
   npmGlobal: { version: string | null; dir: string | null };
   localShadow: { version: string; dir: string } | null; // nearest node_modules/ue-mcp from cwd up
   effectiveNpx: string | null;    // what `npx ue-mcp` would run: shadow ?? global
@@ -67,10 +66,6 @@ function selfVersion(): string {
   } catch {
     return "unknown";
   }
-}
-
-function registryLatest(): string | null {
-  return safeExec("npm view ue-mcp version");
 }
 
 function npmGlobal(): { version: string | null; dir: string | null } {
@@ -307,7 +302,6 @@ export function collectDoctor(projectArg?: string, cwd: string = process.cwd()):
   });
   return {
     selfVersion: selfVersion(),
-    registryLatest: registryLatest(),
     npmGlobal: global,
     localShadow: shadow,
     effectiveNpx: shadow ? shadow.version : global.version,
@@ -324,52 +318,12 @@ function row(label: string, value: string): string {
   return `  ${label.padEnd(16)}${value}`;
 }
 
-function parseVersion(v: string): [number, number, number, string] {
-  const m = /^(\d+)\.(\d+)\.(\d+)(?:-(.+))?$/.exec(v.trim());
-  if (!m) return [0, 0, 0, ""];
-  return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] ?? ""];
-}
-
-/**
- * True when `latest` is a newer release than `current`.
- *
- * Inlined from the removed version-check.ts (Azur fork - that module's only
- * other job was the npm-registry startup check, which is gone). This
- * comparator is pure and has nothing to do with the network call `doctor`
- * makes elsewhere via `npm view`.
- */
-function isNewer(latest: string, current: string): boolean {
-  const [la, lb, lc, lp] = parseVersion(latest);
-  const [ca, cb, cc, cp] = parseVersion(current);
-  if (la !== ca) return la > ca;
-  if (lb !== cb) return lb > cb;
-  if (lc !== cc) return lc > cc;
-  // Same x.y.z: a non-prerelease beats a prerelease, otherwise lex compare.
-  if (lp === "" && cp !== "") return true;
-  if (lp !== "" && cp === "") return false;
-  return lp > cp;
-}
-
-/**
- * True when `version` is older than the registry's stable `latest`.
- *
- * Every alignment verdict below asks this rather than "differs from latest".
- * A prerelease install is ahead of the stable line, not behind it, so plain
- * inequality would flag a beta tester's entire setup as stale and tell them to
- * update onto an older release.
- */
-function behindLatest(version: string | null | undefined, latest: string | null): boolean {
-  return !!latest && !!version && isNewer(latest, version);
-}
-
 export function formatDoctor(d: DoctorReport): string {
-  const latest = d.registryLatest;
   const lines: string[] = [];
   lines.push("");
   lines.push(`  ${BOLD}${CYAN}ue-mcp doctor${RESET}`);
   lines.push("");
 
-  lines.push(row("registry latest:", latest ? `${BOLD}${latest}${RESET}` : `${DIM}(offline)${RESET}`));
   lines.push(row("npm global:", d.npmGlobal.version ?? `${DIM}(not installed)${RESET}`));
 
   if (d.localShadow) {
@@ -381,8 +335,7 @@ export function formatDoctor(d: DoctorReport): string {
   }
 
   const effLabel = d.effectiveNpx ?? "unknown";
-  const effMismatch = behindLatest(d.effectiveNpx, latest);
-  lines.push(row("effective (npx):", effMismatch ? `${RED}${effLabel}  (behind latest ${latest})${RESET}` : `${GREEN}${effLabel}${RESET}`));
+  lines.push(row("effective (npx):", `${GREEN}${effLabel}${RESET}`));
 
   // Show servers, putting the one serving the target project first and naming
   // the project each serves so an unrelated dev server can't be mistaken for it.
@@ -402,12 +355,9 @@ export function formatDoctor(d: DoctorReport): string {
           ? `${BOLD}this project${RESET} ${DIM}(with ${names.length - 1} more: ${proj})${RESET}`
           : `${BOLD}this project${RESET}`
         : `${DIM}${proj}${RESET}`;
-      const mismatch = behindLatest(s.version, latest);
       const tag = deleted
         ? `${RED}(running pruned files - relaunch)${RESET}`
-        : mismatch
-          ? `${RED}(MISMATCH with latest ${latest})${RESET}`
-          : `${GREEN}ok${RESET}`;
+        : `${GREEN}ok${RESET}`;
       lines.push(row("running server:", `${v}  ${DIM}pid ${s.pid}${RESET}  ${scope}  ${tag}`));
     }
   }
@@ -420,20 +370,14 @@ export function formatDoctor(d: DoctorReport): string {
   lines.push("");
 
   const problems: string[] = [];
-  if (d.localShadow && behindLatest(d.localShadow.version, latest)) {
+  if (d.localShadow) {
+    // Flagged unconditionally: the shadow silently overrides the global
+    // install regardless of which version it happens to be on right now, so
+    // future global updates keep doing nothing until this is fixed (#550).
     problems.push(
       `A project-local node_modules/ue-mcp@${d.localShadow.version} shadows the global install. ` +
       `npx runs it, so global updates do nothing. Fix: remove the dependency from package.json and delete node_modules/ue-mcp, ` +
       `or pin .mcp.json to \`npx -y ue-mcp@latest\`. Then resync ue-mcp via your project's normal update process (there is no \`ue-mcp update\` command in this fork).`,
-    );
-  } else if (behindLatest(d.npmGlobal.version, latest)) {
-    // No shadow, but the global package is behind latest: a bare `npx ue-mcp`
-    // (or any fresh launch) would run an old version next time. This must keep
-    // the verdict from claiming "aligned" even when the running server happens
-    // to be current (e.g. launched via `npx -y ue-mcp@latest`).
-    problems.push(
-      `npm global is ${d.npmGlobal.version}, latest is ${latest}. The running server is fine, but the next launch via bare \`npx ue-mcp\` would be stale. ` +
-      `Resync ue-mcp via your project's normal update process (there is no \`ue-mcp update\` command in this fork).`,
     );
   }
   for (const cfg of d.bareNpxConfigs) {
@@ -448,9 +392,7 @@ export function formatDoctor(d: DoctorReport): string {
   for (const s of targetServers) {
     const label = s.servesTarget && d.bridgePlugin ? `for ${path.basename(d.bridgePlugin.project)}` : "(this project)";
     if (s.version === null) {
-      problems.push(`Running server (pid ${s.pid}) ${label} is executing pruned/old files - a stale process the file deletion did not kill. Quit your MCP client fully (not --resume) and relaunch so a fresh ${latest ?? "latest"} server spawns.`);
-    } else if (behindLatest(s.version, latest)) {
-      problems.push(`Running server (pid ${s.pid}) ${label} is ${s.version}, not ${latest}. Quit your MCP client and relaunch to swap it.`);
+      problems.push(`Running server (pid ${s.pid}) ${label} is executing pruned/old files - a stale process the file deletion did not kill. Quit your MCP client fully (not --resume) and relaunch so a fresh server spawns.`);
     }
   }
   if (d.targetProjectDir && targetServers.length === 0 && d.runningServers.length > 0) {

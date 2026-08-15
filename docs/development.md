@@ -89,7 +89,7 @@ src/
 ├── deployer.ts           # Plugin deployment
 ├── editor-control.ts     # Editor process management
 ├── instructions.ts       # AI-facing server instructions
-├── resolve.ts / hook-handler.ts  # CLI subcommands
+├── build-cli.ts / context-cli.ts / doctor.ts  # CLI subcommands
 ├── flow/                 # Flow engine (registry, loader, task factory, HTTP)
 └── tools/                # <!-- count:tools -->13<!-- /count --> tool category implementations
     ├── project.ts
