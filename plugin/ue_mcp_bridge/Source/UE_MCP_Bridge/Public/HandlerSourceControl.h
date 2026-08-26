@@ -22,7 +22,10 @@ struct FMCPSourceControlSnapshot
 	bool bEnabled = false;
 	bool bAvailable = false;
 	FString Provider = TEXT("None");
+	/* Packages held checked out - under Git LFS that is a team-visible lock. */
 	TSet<FString> CheckedOut;
+	/* Packages merely marked for add: a local index entry, no lock anywhere. */
+	TSet<FString> Added;
 };
 
 /** Records provider state plus which of these packages are already checked out. */
@@ -55,7 +58,17 @@ inline FMCPSourceControlSnapshot MCPSnapshotSourceControl(const TArray<UPackage*
 		// Use the cached state only: asking the provider to refresh here would add
 		// the very network round trip this report exists to make visible.
 		FSourceControlStatePtr State = Provider.GetState(Filename, EStateCacheUsage::Use);
-		if (State.IsValid() && State->IsCheckedOut())
+		if (!State.IsValid())
+		{
+			continue;
+		}
+		// Git reports a marked-for-add file as checked out too. Calling that a lock
+		// was wrong: adding a brand new asset touches only the local index.
+		if (State->IsAdded())
+		{
+			Snapshot.Added.Add(Package->GetName());
+		}
+		else if (State->IsCheckedOut())
 		{
 			Snapshot.CheckedOut.Add(Package->GetName());
 		}
@@ -86,6 +99,7 @@ inline void MCPWriteSourceControlReport(
 	Block->SetNumberField(TEXT("elapsedMs"), FMath::RoundToInt(ElapsedSeconds * 1000.0));
 
 	TArray<TSharedPtr<FJsonValue>> NewlyCheckedOut;
+	TArray<TSharedPtr<FJsonValue>> NewlyAdded;
 	if (Before.bEnabled && Before.bAvailable)
 	{
 		const FMCPSourceControlSnapshot After = MCPSnapshotSourceControl(Packages);
@@ -96,13 +110,27 @@ inline void MCPWriteSourceControlReport(
 				NewlyCheckedOut.Add(MakeShared<FJsonValueString>(PackageName));
 			}
 		}
+		for (const FString& PackageName : After.Added)
+		{
+			if (!Before.Added.Contains(PackageName))
+			{
+				NewlyAdded.Add(MakeShared<FJsonValueString>(PackageName));
+			}
+		}
 	}
 	Block->SetArrayField(TEXT("checkedOutByThisCall"), NewlyCheckedOut);
+	Block->SetArrayField(TEXT("markedForAddByThisCall"), NewlyAdded);
 	if (NewlyCheckedOut.Num() > 0)
 	{
 		Block->SetStringField(
 			TEXT("note"),
 			TEXT("These packages were checked out to be written. Under Git LFS locking that is a lock other people can see - release it if the change is not being kept."));
+	}
+	else if (NewlyAdded.Num() > 0)
+	{
+		Block->SetStringField(
+			TEXT("note"),
+			TEXT("These packages were marked for add, which is a local index entry only - no lock was taken."));
 	}
 
 	Result->SetObjectField(TEXT("sourceControl"), Block);
