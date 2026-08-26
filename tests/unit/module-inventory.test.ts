@@ -46,6 +46,7 @@ const PER_SESSION: Record<string, string> = {
   "requested-port.ts": "Publishes one project's resolved port pin into that project's own Saved directory.",
   "deployer.ts": "Attaches and deploys the bridge into one project.",
   "plugin-freshness.ts": "Compares deployed against compiled inside one project.",
+  "source-control-settings.ts": "Reads one project's source-control provider settings from its Saved config.",
   "locking.ts": "The lock registry lives in the addressed editor's bridge, under that session's owner id.",
   "index.ts": "Builds the registry and dispatches each call into the editor it addressed.",
   "workaround-tracker.ts": "The workaround stack is partitioned per session (feeds project(execute_python_report), #704).",

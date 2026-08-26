@@ -1,6 +1,7 @@
 #include "AssetHandlers.h"
 #include "HandlerRegistry.h"
 #include "HandlerUtils.h"
+#include "HandlerSourceControl.h"
 #include "HandlerJsonProperty.h"
 #include "HandlerPropertyText.h"
 #include "HandlerAssetCreate.h"
@@ -2168,13 +2169,28 @@ TSharedPtr<FJsonValue> FAssetHandlers::SaveAsset(const TSharedPtr<FJsonObject>& 
 				return MCPError(FString::Printf(TEXT("Asset has no package: %s"), *AssetPath));
 			}
 			TArray<UPackage*> Packages{ Package };
+			// A save of a source-controlled package checks it out first, which under Git
+			// LFS locking is a network round trip and a team-visible lock (#SC).
+			const FMCPSourceControlSnapshot SCBefore = MCPSnapshotSourceControl(Packages);
+			const double SaveStartSeconds = FPlatformTime::Seconds();
 			bSuccess = UEditorLoadingAndSavingUtils::SavePackages(Packages, /*bOnlyDirty=*/false);
+			MCPWriteSourceControlReport(Result, SCBefore, Packages, FPlatformTime::Seconds() - SaveStartSeconds);
 			Result->SetStringField(TEXT("package"), Package->GetName());
 			DescribeOnDisk(Result, Package->GetName());
 		}
 		else
 		{
+			UObject* PreSaveAsset = FindObject<UObject>(nullptr, *AssetPath);
+			UPackage* PreSavePackage = PreSaveAsset ? PreSaveAsset->GetOutermost() : nullptr;
+			TArray<UPackage*> Packages;
+			if (PreSavePackage)
+			{
+				Packages.Add(PreSavePackage);
+			}
+			const FMCPSourceControlSnapshot SCBefore = MCPSnapshotSourceControl(Packages);
+			const double SaveStartSeconds = FPlatformTime::Seconds();
 			bSuccess = UEditorAssetLibrary::SaveAsset(AssetPath);
+			MCPWriteSourceControlReport(Result, SCBefore, Packages, FPlatformTime::Seconds() - SaveStartSeconds);
 			if (UObject* Asset = FindObject<UObject>(nullptr, *AssetPath))
 			{
 				if (UPackage* Package = Asset->GetOutermost())

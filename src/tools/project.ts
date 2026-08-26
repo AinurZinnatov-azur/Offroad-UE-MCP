@@ -13,6 +13,7 @@ import { searchTools, type ToolSearchHit } from "../tool-search.js";
 import { getWorkarounds } from "../workaround-tracker.js";
 import { readLogState, readEngineSnapshot } from "../engine-observer.js";
 import { switchProject, isTargetDiverged } from "../project-switch.js";
+import { readSourceControlSettings } from "../source-control-settings.js";
 
 /**
  * Resolve a module name to its Source/<Module> directory, searching the project
@@ -58,7 +59,7 @@ export const projectTool: ToolDef = categoryTool(
   "Project status and editor connection: get_status (is the editor connected?), set_project (switch/redirect the bridge to another .uproject), get_info. Also config INI files, module load state, and C++ source inspection. Call project(get_status) first in any session.",
   {
     get_status: {
-      description: "Check server mode and editor connection. Also reports pluginBuildStale when the compiled bridge is older than its source, which is the real cause of 'Unknown method' on handlers that do exist (#785)",
+      description: "Check server mode and editor connection. Also reports pluginBuildStale when the compiled bridge is older than its source, which is the real cause of 'Unknown method' on handlers that do exist (#785). Reports sourceControl when a provider is configured, because saves then check packages out - with Git LFS that takes team-visible locks and each file costs a network round trip",
       handler: async (ctx) => {
         const flows = ctx.getFlows?.() ?? [];
         const bridgeApiVersion = ctx.project.projectDir
@@ -103,6 +104,11 @@ export const projectTool: ToolDef = categoryTool(
         // project read as a healthy session.
         const target = ctx.bridge.getTarget();
 
+        // Saves check packages out; with Git LFS locking that takes team-visible
+        // locks. Report it up front so a session knows its writes have outside
+        // effects before it makes one.
+        const sourceControl = readSourceControlSettings(ctx.project.projectDir ?? null);
+
         return {
           engine: offlineEngine ?? undefined,
           pluginBuildStale: freshness.checked ? freshness.stale : undefined,
@@ -126,6 +132,13 @@ export const projectTool: ToolDef = categoryTool(
           // Read from the header on disk, which describes the source, not the
           // loaded binary. bridgeProtocol below comes from the running plugin
           // itself and is the one to trust when the two disagree.
+          sourceControl: sourceControl?.enabled
+            ? {
+                provider: sourceControl.provider,
+                lfsLocking: sourceControl.lfsLocking,
+                note: "Saving an asset here checks it out first. With LFS locking that places a lock other people can see, and each locked file costs a network round trip - expect slow saves, not hangs.",
+              }
+            : undefined,
           bridgeApiVersion: bridgeApiVersion ?? undefined,
           // #821: what the connected plugin said it was, and whether that
           // matches the client. A mismatch here is the reason behind an
