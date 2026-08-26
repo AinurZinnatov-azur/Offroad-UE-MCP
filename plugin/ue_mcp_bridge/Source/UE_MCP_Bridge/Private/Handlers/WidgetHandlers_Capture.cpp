@@ -170,9 +170,15 @@ TSharedPtr<FJsonValue> FWidgetHandlers::CaptureWidget(const TSharedPtr<FJsonObje
 	}
 
 	const FVector2D DrawSize(Size.X, Size.Y);
-	Scope.Renderer = new FWidgetRenderer(/*bUseGammaCorrection=*/true, /*bInClearTarget=*/true);
+	// Gamma stays OFF here, which is also the engine default for this renderer.
+	// Slate already converts every colour to sRGB when it packs vertices
+	// (FElementBatcher::PackVertexColor -> ToFColor), and the gamma flag makes the
+	// shader apply the curve a second time on top of that
+	// (SlateRHIRenderingPolicy.cpp: DisplayGamma = bAllowGammaCorrection ? EngineGamma : 1).
+	// With it on, a panel authored as #1A1A1A came out #5A5A5D.
+	Scope.Renderer = new FWidgetRenderer(/*bUseGammaCorrection=*/false, /*bInClearTarget=*/true);
 	Scope.Renderer->SetIsPrepassNeeded(true);
-	Scope.RenderTarget.Reset(FWidgetRenderer::CreateTargetFor(DrawSize, TF_Bilinear, /*bUseGammaCorrection=*/true));
+	Scope.RenderTarget.Reset(FWidgetRenderer::CreateTargetFor(DrawSize, TF_Bilinear, /*bUseGammaCorrection=*/false));
 	if (!Scope.RenderTarget.IsValid())
 	{
 		return MCPError(FString::Printf(TEXT("Could not create a %dx%d render target"), Size.X, Size.Y));
@@ -192,10 +198,10 @@ TSharedPtr<FJsonValue> FWidgetHandlers::CaptureWidget(const TSharedPtr<FJsonObje
 
 	const int32 ExpectedPixels = Size.X * Size.Y;
 	TArray<FColor> Pixels;
-	// The renderer already drew in gamma space (bUseGammaCorrection above), and
-	// FReadSurfaceDataFlags defaults bLinearToGamma to true (RHITypes.h), so the
-	// readback would apply the curve a second time: a #1A1A1A panel came back as
-	// #5A5A5D. Read the pixels as they are.
+	// The target already holds sRGB bytes (see the packing note above), so the
+	// readback must not convert either. This is a no-op for an 8-bit target and
+	// the difference that matters if the recommended colour format is float.
+	// FReadSurfaceDataFlags defaults bLinearToGamma to true (RHITypes.h).
 	FReadSurfaceDataFlags ReadFlags(RCM_UNorm);
 	ReadFlags.SetLinearToGamma(false);
 	if (!TargetResource->ReadPixels(Pixels, ReadFlags) || Pixels.Num() < ExpectedPixels)
