@@ -1,0 +1,262 @@
+#include "WidgetHandlers.h"
+#include "HandlerRegistry.h"
+#include "HandlerUtils.h"
+
+#include "Blueprint/WidgetBlueprintGeneratedClass.h"
+#include "Blueprint/WidgetTree.h"
+#include "Components/Widget.h"
+#include "EditorScriptingUtilities/Public/EditorAssetLibrary.h"
+#include "Engine/TextureDefines.h"
+#include "Engine/TextureRenderTarget2D.h"
+#include "IImageWrapper.h"
+#include "IImageWrapperModule.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Modules/ModuleManager.h"
+#include "RenderDeferredCleanup.h"
+#include "RenderingThread.h"
+#include "Slate/WidgetRenderer.h"
+#include "UObject/StrongObjectPtr.h"
+#include "UObject/UObjectGlobals.h"
+#include "WidgetBlueprint.h"
+#include "Widgets/SWidget.h"
+
+/*
+ * capture_widget renders a WidgetBlueprint off-screen into a render target this
+ * handler owns. It deliberately does NOT go through FSlateApplication::TakeScreenshot,
+ * which forces a redraw of a live window and reads that window's back buffer
+ * (SlateApplication.cpp: PrepareToTakeScreenshot + PrivateDrawWindows) - that path
+ * depends on window state and has been observed to hit the RHI format assert
+ * check(GPixelFormats[Format].PlatformFormat == TextureDesc.Format). Here the
+ * texture format is ours, so no window and no back buffer is involved: an
+ * unfocused or minimised editor renders exactly the same.
+ */
+
+namespace
+{
+	constexpr int32 MCPWidgetCaptureMinSize = 8;
+	constexpr int32 MCPWidgetCaptureMaxSize = 8192;
+	constexpr int32 MCPWidgetCaptureFallbackWidth = 1920;
+	constexpr int32 MCPWidgetCaptureFallbackHeight = 1080;
+
+	/* The first pass populates the font atlas; a single pass yields a frame with no text. */
+	constexpr int32 MCPWidgetCapturePassCount = 2;
+
+	/* Releases the Slate wrapper and the render target on every exit path. */
+	struct FMCPWidgetCaptureScope
+	{
+		TStrongObjectPtr<UWidgetTree> Tree;
+		TSharedPtr<SWidget> Slate;
+		TStrongObjectPtr<UTextureRenderTarget2D> RenderTarget;
+		FWidgetRenderer* Renderer = nullptr;
+
+		~FMCPWidgetCaptureScope()
+		{
+			Slate.Reset();
+			if (Tree.IsValid() && Tree->RootWidget)
+			{
+				Tree->RootWidget->ReleaseSlateResources(true);
+			}
+			if (Renderer)
+			{
+				BeginCleanup(Renderer);
+			}
+			RenderTarget.Reset();
+			Tree.Reset();
+		}
+	};
+}
+
+TSharedPtr<FJsonValue> FWidgetHandlers::CaptureWidget(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (auto Err = RequireStringAlt(Params, TEXT("assetPath"), TEXT("path"), AssetPath)) return Err;
+
+	UObject* LoadedAsset = UEditorAssetLibrary::LoadAsset(AssetPath);
+	if (!LoadedAsset)
+	{
+		return MCPError(FString::Printf(TEXT("Failed to load asset at '%s'"), *AssetPath));
+	}
+	UWidgetBlueprint* WidgetBP = Cast<UWidgetBlueprint>(LoadedAsset);
+	if (!WidgetBP)
+	{
+		return MCPError(FString::Printf(
+			TEXT("Asset '%s' is a %s, not a WidgetBlueprint - capture renders UMG assets"),
+			*AssetPath,
+			*LoadedAsset->GetClass()->GetName()));
+	}
+
+	const double DpiScaleParam = OptionalNumber(Params, TEXT("dpiScale"), 1.0);
+	if (DpiScaleParam <= 0.0)
+	{
+		return MCPError(TEXT("'dpiScale' must be greater than zero"));
+	}
+	const float DpiScale = static_cast<float>(DpiScaleParam);
+
+	const bool bHasWidth = Params->HasField(TEXT("width"));
+	const bool bHasHeight = Params->HasField(TEXT("height"));
+	if (bHasWidth != bHasHeight)
+	{
+		return MCPError(TEXT("'width' and 'height' go together - pass both or neither"));
+	}
+
+	// WidgetTree is the designer's own tree (UBaseWidgetBlueprint::WidgetTree); the
+	// generated class keeps an archetype copy, which is the fallback for an asset
+	// whose blueprint-side tree was not loaded.
+	UWidgetTree* SourceTree = WidgetBP->WidgetTree;
+	if (!SourceTree || !SourceTree->RootWidget)
+	{
+		if (UWidgetBlueprintGeneratedClass* GenClass = Cast<UWidgetBlueprintGeneratedClass>(WidgetBP->GeneratedClass))
+		{
+			SourceTree = GenClass->GetWidgetTreeArchetype();
+		}
+	}
+	if (!SourceTree || !SourceTree->RootWidget)
+	{
+		return MCPError(FString::Printf(
+			TEXT("WidgetBlueprint '%s' has no layout to render - its widget tree is empty"),
+			*AssetPath));
+	}
+
+	FMCPWidgetCaptureScope Scope;
+
+	// Render a duplicate: TakeWidget() on the asset's own tree leaves a Slate
+	// wrapper bound to the asset's widgets, and the designer paints from that.
+	Scope.Tree.Reset(DuplicateObject<UWidgetTree>(SourceTree, GetTransientPackage()));
+	if (!Scope.Tree.IsValid() || !Scope.Tree->RootWidget)
+	{
+		return MCPError(TEXT("Could not duplicate the widget tree for rendering"));
+	}
+
+	TSharedRef<SWidget> SlateWidget = Scope.Tree->RootWidget->TakeWidget();
+	Scope.Slate = SlateWidget;
+	SlateWidget->SlatePrepass(DpiScale);
+
+	FIntPoint Size = FIntPoint::ZeroValue;
+	FString SizeSource;
+	if (bHasWidth)
+	{
+		Size.X = OptionalInt(Params, TEXT("width"), 0);
+		Size.Y = OptionalInt(Params, TEXT("height"), 0);
+		SizeSource = TEXT("explicit");
+		if (Size.X < MCPWidgetCaptureMinSize || Size.Y < MCPWidgetCaptureMinSize
+			|| Size.X > MCPWidgetCaptureMaxSize || Size.Y > MCPWidgetCaptureMaxSize)
+		{
+			return MCPError(FString::Printf(
+				TEXT("'width'/'height' must be between %d and %d, got %dx%d"),
+				MCPWidgetCaptureMinSize,
+				MCPWidgetCaptureMaxSize,
+				Size.X,
+				Size.Y));
+		}
+	}
+	else
+	{
+		const FVector2D Desired = SlateWidget->GetDesiredSize();
+		Size.X = FMath::RoundToInt(Desired.X);
+		Size.Y = FMath::RoundToInt(Desired.Y);
+		SizeSource = TEXT("desired");
+		// A widget whose root fills its parent (full-screen HUDs) reports next to
+		// nothing, so fall back rather than render a 0x0 target.
+		if (Size.X < MCPWidgetCaptureMinSize || Size.Y < MCPWidgetCaptureMinSize)
+		{
+			Size.X = MCPWidgetCaptureFallbackWidth;
+			Size.Y = MCPWidgetCaptureFallbackHeight;
+			SizeSource = TEXT("fallback");
+		}
+		Size.X = FMath::Min(Size.X, MCPWidgetCaptureMaxSize);
+		Size.Y = FMath::Min(Size.Y, MCPWidgetCaptureMaxSize);
+	}
+
+	const FVector2D DrawSize(Size.X, Size.Y);
+	Scope.Renderer = new FWidgetRenderer(/*bUseGammaCorrection=*/true, /*bInClearTarget=*/true);
+	Scope.Renderer->SetIsPrepassNeeded(true);
+	Scope.RenderTarget.Reset(FWidgetRenderer::CreateTargetFor(DrawSize, TF_Bilinear, /*bUseGammaCorrection=*/true));
+	if (!Scope.RenderTarget.IsValid())
+	{
+		return MCPError(FString::Printf(TEXT("Could not create a %dx%d render target"), Size.X, Size.Y));
+	}
+
+	for (int32 Pass = 0; Pass < MCPWidgetCapturePassCount; ++Pass)
+	{
+		Scope.Renderer->DrawWidget(Scope.RenderTarget.Get(), SlateWidget, DpiScale, DrawSize, /*DeltaTime=*/0.f);
+		FlushRenderingCommands();
+	}
+
+	FRenderTarget* TargetResource = Scope.RenderTarget->GameThread_GetRenderTargetResource();
+	if (!TargetResource)
+	{
+		return MCPError(TEXT("Render target has no resource to read back"));
+	}
+
+	const int32 ExpectedPixels = Size.X * Size.Y;
+	TArray<FColor> Pixels;
+	if (!TargetResource->ReadPixels(Pixels) || Pixels.Num() < ExpectedPixels)
+	{
+		return MCPError(FString::Printf(
+			TEXT("Reading the render target back failed - expected %d pixels, got %d"),
+			ExpectedPixels,
+			Pixels.Num()));
+	}
+
+	// Match the existing Slate capture path, which writes opaque pixels unless asked otherwise.
+	if (!OptionalBool(Params, TEXT("preserveAlpha"), false))
+	{
+		for (FColor& Pixel : Pixels)
+		{
+			Pixel.A = 255;
+		}
+	}
+
+	FString Filename = OptionalString(Params, TEXT("filename"), FString());
+	if (Filename.IsEmpty())
+	{
+		Filename = WidgetBP->GetName() + TEXT(".png");
+	}
+	if (!Filename.EndsWith(TEXT(".png")))
+	{
+		Filename += TEXT(".png");
+	}
+	FString FullPath = Filename;
+	if (FPaths::IsRelative(FullPath))
+	{
+		FullPath = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Screenshots"), Filename);
+	}
+
+	IImageWrapperModule& ImageWrapperModule =
+		FModuleManager::LoadModuleChecked<IImageWrapperModule>(FName("ImageWrapper"));
+	TSharedPtr<IImageWrapper> PngWrapper = ImageWrapperModule.CreateImageWrapper(EImageFormat::PNG);
+	if (!PngWrapper.IsValid()
+		|| !PngWrapper->SetRaw(
+			Pixels.GetData(),
+			ExpectedPixels * sizeof(FColor),
+			Size.X,
+			Size.Y,
+			ERGBFormat::BGRA,
+			8))
+	{
+		return MCPError(TEXT("PNG encode failed"));
+	}
+	const TArray64<uint8> PngData = PngWrapper->GetCompressed(100);
+	if (!FFileHelper::SaveArrayToFile(PngData, *FullPath))
+	{
+		return MCPError(FString::Printf(TEXT("Could not write %s"), *FullPath));
+	}
+
+	auto Result = MCPSuccess();
+	Result->SetStringField(TEXT("filename"), FullPath);
+	Result->SetStringField(TEXT("assetPath"), AssetPath);
+	Result->SetNumberField(TEXT("width"), Size.X);
+	Result->SetNumberField(TEXT("height"), Size.Y);
+	Result->SetNumberField(TEXT("dpiScale"), DpiScale);
+	Result->SetStringField(TEXT("sizeSource"), SizeSource);
+	Result->SetStringField(
+		TEXT("note"),
+		SizeSource == TEXT("fallback")
+			? FString::Printf(
+				TEXT("The widget's root reported no usable desired size, so %dx%d was substituted. Pass width/height to control the canvas."),
+				MCPWidgetCaptureFallbackWidth,
+				MCPWidgetCaptureFallbackHeight)
+			: FString(TEXT("Off-screen render of the designer tree: bindings and Construct of this widget do not run, so texts are the authored defaults.")));
+	return MCPResult(Result);
+}

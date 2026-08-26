@@ -27,7 +27,7 @@ async function sent(params: Record<string, unknown>): Promise<Record<string, unk
 
 /** Actions addressed by a Widget Blueprint / Editor Utility asset. */
 const ASSET_ACTIONS = [
-  "read_tree", "get_details", "get_properties", "list_bindings", "clear_binding",
+  "read_tree", "get_details", "get_properties", "list_bindings", "clear_binding", "capture",
   "set_property", "set_style", "reorder_child", "bulk_set_properties",
   "read_animations", "create", "create_utility_widget", "run_utility_widget",
   "create_utility_blueprint", "run_utility_blueprint", "add_widget", "remove_widget",

@@ -7,6 +7,11 @@ export const widgetTool: ToolDef = categoryTool(
   "UMG Widget Blueprints, Editor Utility Widgets, and Editor Utility Blueprints. One parameter contract across every action (#798): the asset is always `assetPath`, an Unreal package path such as `/Game/UI/WBP_Example`; a widget inside the tree is always `widgetName`; its parent panel is always `parentWidgetName`. A `.uasset` suffix, an object suffix (`.WBP_Example`), backslashes, and the legacy `path` / `widgetBlueprintPath` / `widgetBlueprint` spellings are accepted and normalized. Create actions take `assetPath` too; `name` plus `packagePath` remains valid and is composed into it. See [Widget parameter contract](widget-parameters.md).",
   {
     read_tree:         bp("Read widget hierarchy. Params: assetPath", "read_widget_tree"),
+    capture: {
+      ...bp("Render a WidgetBlueprint to a PNG off-screen and return the file path - the way to SEE a widget's layout. Draws the designer tree into a render target this handler owns, so it never touches a window back buffer: an unfocused, minimised or busy editor renders the same, and the designer tab does not need to be open. Bindings and Construct of the captured widget do not run, so texts are the authored defaults. Size defaults to the root's desired size; width+height override it, and a root that reports no usable size falls back to 1920x1080 (reported as sizeSource). Params: assetPath, filename?, width?, height?, dpiScale?, preserveAlpha?", "capture_widget",
+        (p) => ({ assetPath: p.assetPath, filename: p.filename, width: p.width, height: p.height, dpiScale: p.dpiScale, preserveAlpha: p.preserveAlpha })),
+      timeoutMs: 120_000,
+    },
     get_details:       bp("Inspect widget (curated subset). Params: assetPath, widgetName", "get_widget_details"),
     get_properties:    bp("Full reflected property dump for a widget - every UPROPERTY (RenderOpacity, Visibility, ColorAndOpacity, Border padding/colors, Image brush TintColor/ImageSize, fonts, etc.) plus the slot block, for diagnosing visual bugs get_details omits. Pass includeSubtree to also dump children (#547). Params: assetPath, widgetName, includeSubtree?", "get_widget_properties", (p) => ({ assetPath: p.assetPath, widgetName: p.widgetName, includeSubtree: p.includeSubtree })),
     list_bindings:     bp("List designer property bindings on a WidgetBlueprint (the UE 5.7 Python API keeps them protected). Returns {widgetName, propertyName, functionName, bindingType}. Optional filterWidgetName/filterProperty (#530). Params: assetPath, filterWidgetName?, filterProperty?", "list_widget_bindings", (p) => ({ assetPath: p.assetPath, filterWidgetName: p.filterWidgetName, filterProperty: p.filterProperty })),
@@ -97,6 +102,11 @@ export const widgetTool: ToolDef = categoryTool(
     destinationParentClass: z.string().optional().describe("extract_subtree: UUserWidget subclass for the destination (default UserWidget)"),
     destinationRootName: z.string().optional().describe("extract_subtree: name override for the extracted root; descendants keep their names"),
     dryRun: z.boolean().optional().describe("extract_subtree: plan only, no asset is created or saved (default true)"),
+    filename: z.string().optional().describe("capture: output path; relative paths land under Saved/Screenshots (default <AssetName>.png)"),
+    width: z.number().int().min(8).max(8192).optional().describe("capture: canvas width in pixels; must be passed together with height"),
+    height: z.number().int().min(8).max(8192).optional().describe("capture: canvas height in pixels; must be passed together with width"),
+    dpiScale: z.number().positive().optional().describe("capture: Slate layout scale (default 1.0)"),
+    preserveAlpha: z.boolean().optional().describe("capture: keep the rendered alpha channel instead of forcing opaque pixels (default false)"),
   },
   { normalizeParams: normalizeWidgetParams },
 );
