@@ -13,6 +13,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
+#include "RHITypes.h"
 #include "RenderDeferredCleanup.h"
 #include "RenderingThread.h"
 #include "Slate/WidgetRenderer.h"
@@ -191,7 +192,13 @@ TSharedPtr<FJsonValue> FWidgetHandlers::CaptureWidget(const TSharedPtr<FJsonObje
 
 	const int32 ExpectedPixels = Size.X * Size.Y;
 	TArray<FColor> Pixels;
-	if (!TargetResource->ReadPixels(Pixels) || Pixels.Num() < ExpectedPixels)
+	// The renderer already drew in gamma space (bUseGammaCorrection above), and
+	// FReadSurfaceDataFlags defaults bLinearToGamma to true (RHITypes.h), so the
+	// readback would apply the curve a second time: a #1A1A1A panel came back as
+	// #5A5A5D. Read the pixels as they are.
+	FReadSurfaceDataFlags ReadFlags(RCM_UNorm);
+	ReadFlags.SetLinearToGamma(false);
+	if (!TargetResource->ReadPixels(Pixels, ReadFlags) || Pixels.Num() < ExpectedPixels)
 	{
 		return MCPError(FString::Printf(
 			TEXT("Reading the render target back failed - expected %d pixels, got %d"),
