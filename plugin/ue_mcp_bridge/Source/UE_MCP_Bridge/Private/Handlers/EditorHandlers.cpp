@@ -1591,6 +1591,17 @@ TSharedPtr<FJsonValue> FEditorHandlers::CaptureScreenshot(const TSharedPtr<FJson
 	// PIE session, which is how editor utility widgets get QA'd.
 	if (Target == TEXT("window"))
 	{
+		// FSlateApplication::TakeScreenshot forces a redraw of a live window and reads
+		// that window's back buffer (PrepareToTakeScreenshot + PrivateDrawWindows), a
+		// path observed to hit the RHI assert
+		// check(GPixelFormats[Format].PlatformFormat == TextureDesc.Format) and take the
+		// editor down. The exact format mismatch is not localised, so the entrance is
+		// closed by default rather than guessed at: widget(capture) renders a
+		// WidgetBlueprint off-screen into its own render target and cannot hit it.
+		if (!OptionalBool(Params, TEXT("allowWindowCapture"), false))
+		{
+			return MCPError(TEXT("target=window reads a live window's back buffer and has crashed the editor on that path. Use widget(capture) to render a WidgetBlueprint off-screen, or pass allowWindowCapture=true to accept the risk deliberately."));
+		}
 		if (!FSlateApplication::IsInitialized())
 		{
 			return MCPError(TEXT("Slate is not initialized"));
