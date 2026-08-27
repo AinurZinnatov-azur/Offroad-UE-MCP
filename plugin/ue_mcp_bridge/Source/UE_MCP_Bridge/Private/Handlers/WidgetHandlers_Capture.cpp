@@ -234,34 +234,60 @@ TSharedPtr<FJsonValue> FWidgetHandlers::CaptureWidget(const TSharedPtr<FJsonObje
 		return MCPError(FString::Printf(TEXT("Could not create a %dx%d render target"), Size.X, Size.Y));
 	}
 
-	// Pin every brush texture at full resolution before drawing, then wait for it.
-	// Without this the first capture of a streamed texture renders a low mip.
+	// Streamed brush textures are the reason a first capture used to show a flat
+	// block where an icon belongs: an off-screen render gives the streamer no
+	// on-screen size, so it keeps a low mip. Pin them resident, then keep drawing
+	// and pumping the streamer until every one reports fully streamed in - one
+	// round of pin-and-wait is not enough, because a texture the streamer has not
+	// considered yet has no pending request for WaitForStreaming to wait on.
+	TSet<UTexture*> BrushTextures;
+	Scope.Tree->ForEachWidget([&BrushTextures](UWidget* Widget)
 	{
-		TSet<UTexture*> BrushTextures;
-		constexpr float ForceResidentSeconds = 30.0f;
-		Scope.Tree->ForEachWidget([&BrushTextures](UWidget* Widget)
+		if (Widget)
 		{
-			if (Widget)
-			{
-				MCPCollectBrushTextures(Widget->GetClass(), Widget, BrushTextures);
-			}
-		});
-		for (UTexture* Texture : BrushTextures)
-		{
-			Texture->SetForceMipLevelsToBeResident(ForceResidentSeconds);
+			MCPCollectBrushTextures(Widget->GetClass(), Widget, BrushTextures);
 		}
+	});
+	constexpr float ForceResidentSeconds = 30.0f;
+	for (UTexture* Texture : BrushTextures)
+	{
+		Texture->SetForceMipLevelsToBeResident(ForceResidentSeconds);
+	}
+
+	int32 TexturesPending = BrushTextures.Num();
+	int32 PassesDrawn = 0;
+	constexpr int32 MaxPasses = 8;
+	while (PassesDrawn < MaxPasses)
+	{
+		Scope.Renderer->DrawWidget(Scope.RenderTarget.Get(), SlateWidget, DpiScale, DrawSize, /*DeltaTime=*/0.f);
+		FlushRenderingCommands();
+		++PassesDrawn;
+
 		IStreamingManager::Get().StreamAllResources(0.0f);
+		IStreamingManager::Get().BlockTillAllRequestsFinished();
 		for (UTexture* Texture : BrushTextures)
 		{
 			Texture->WaitForStreaming();
 		}
 		FlushRenderingCommands();
-	}
 
-	for (int32 Pass = 0; Pass < MCPWidgetCapturePassCount; ++Pass)
-	{
-		Scope.Renderer->DrawWidget(Scope.RenderTarget.Get(), SlateWidget, DpiScale, DrawSize, /*DeltaTime=*/0.f);
-		FlushRenderingCommands();
+		TexturesPending = 0;
+		for (UTexture* Texture : BrushTextures)
+		{
+			if (!Texture->IsFullyStreamedIn())
+			{
+				++TexturesPending;
+			}
+		}
+		// One more pass after everything is resident, so the frame is drawn from
+		// the full-resolution mips rather than the ones the last pass sampled.
+		// The font atlas needs that second pass anyway.
+		if (TexturesPending == 0 && PassesDrawn >= MCPWidgetCapturePassCount)
+		{
+			Scope.Renderer->DrawWidget(Scope.RenderTarget.Get(), SlateWidget, DpiScale, DrawSize, /*DeltaTime=*/0.f);
+			FlushRenderingCommands();
+			break;
+		}
 	}
 
 	FRenderTarget* TargetResource = Scope.RenderTarget->GameThread_GetRenderTargetResource();
@@ -337,6 +363,19 @@ TSharedPtr<FJsonValue> FWidgetHandlers::CaptureWidget(const TSharedPtr<FJsonObje
 	Result->SetNumberField(TEXT("height"), Size.Y);
 	Result->SetNumberField(TEXT("dpiScale"), DpiScale);
 	Result->SetStringField(TEXT("sizeSource"), SizeSource);
+	Result->SetNumberField(TEXT("brushTextures"), BrushTextures.Num());
+	Result->SetNumberField(TEXT("renderPasses"), PassesDrawn);
+	if (TexturesPending > 0)
+	{
+		// Say it rather than ship a quietly blurry image.
+		Result->SetNumberField(TEXT("texturesNotResident"), TexturesPending);
+		Result->SetStringField(
+			TEXT("textureWarning"),
+			FString::Printf(
+				TEXT("%d brush texture(s) were still not fully streamed in after %d passes, so they may render at a lower mip."),
+				TexturesPending,
+				PassesDrawn));
+	}
 	Result->SetStringField(
 		TEXT("note"),
 		SizeSource == TEXT("fallback")
