@@ -170,13 +170,18 @@ TSharedPtr<FJsonValue> FWidgetHandlers::CaptureWidget(const TSharedPtr<FJsonObje
 	}
 
 	const FVector2D DrawSize(Size.X, Size.Y);
-	// Gamma stays OFF here, which is also the engine default for this renderer.
-	// Slate already converts every colour to sRGB when it packs vertices
-	// (FElementBatcher::PackVertexColor -> ToFColor), and the gamma flag makes the
-	// shader apply the curve a second time on top of that
-	// (SlateRHIRenderingPolicy.cpp: DisplayGamma = bAllowGammaCorrection ? EngineGamma : 1).
-	// With it on, a panel authored as #1A1A1A came out #5A5A5D.
-	Scope.Renderer = new FWidgetRenderer(/*bUseGammaCorrection=*/false, /*bInClearTarget=*/true);
+	// Gamma belongs to the renderer, NOT to the target, and the pair is not
+	// symmetric. The renderer's shader applies the display curve
+	// (SlateRHIRenderingPolicy.cpp: DisplayGamma = bAllowGammaCorrection ? EngineGamma : 1),
+	// which is the single conversion these pixels need. Asking CreateTargetFor for
+	// gamma correction as well marks the target non-sRGB and the result comes back
+	// converted twice. Measured on a 0.5 linear tint over a white texture:
+	//   renderer on  + target on   -> 225 (twice)
+	//   renderer off + target off  -> 128 (not at all)
+	//   renderer on  + target off  -> 188, which is how UE shows 0.5 linear.
+	// Cross-checked the texture path too: an sRGB texture drawn at white tint comes
+	// back matching its exported pixels.
+	Scope.Renderer = new FWidgetRenderer(/*bUseGammaCorrection=*/true, /*bInClearTarget=*/true);
 	Scope.Renderer->SetIsPrepassNeeded(true);
 	Scope.RenderTarget.Reset(FWidgetRenderer::CreateTargetFor(DrawSize, TF_Bilinear, /*bUseGammaCorrection=*/false));
 	if (!Scope.RenderTarget.IsValid())
@@ -198,10 +203,10 @@ TSharedPtr<FJsonValue> FWidgetHandlers::CaptureWidget(const TSharedPtr<FJsonObje
 
 	const int32 ExpectedPixels = Size.X * Size.Y;
 	TArray<FColor> Pixels;
-	// The target already holds sRGB bytes (see the packing note above), so the
-	// readback must not convert either. This is a no-op for an 8-bit target and
-	// the difference that matters if the recommended colour format is float.
-	// FReadSurfaceDataFlags defaults bLinearToGamma to true (RHITypes.h).
+	// The shader already applied the curve, so the readback must not add one.
+	// FReadSurfaceDataFlags defaults bLinearToGamma to true (RHITypes.h); it is a
+	// no-op on an 8-bit target and the difference that matters should the
+	// recommended colour format ever be float.
 	FReadSurfaceDataFlags ReadFlags(RCM_UNorm);
 	ReadFlags.SetLinearToGamma(false);
 	if (!TargetResource->ReadPixels(Pixels, ReadFlags) || Pixels.Num() < ExpectedPixels)
