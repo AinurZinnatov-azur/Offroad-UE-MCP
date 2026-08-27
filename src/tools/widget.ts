@@ -8,9 +8,27 @@ export const widgetTool: ToolDef = categoryTool(
   {
     read_tree:         bp("Read widget hierarchy. Params: assetPath", "read_widget_tree"),
     capture: {
-      ...bp("Render a WidgetBlueprint to a PNG off-screen and return the file path - the way to SEE a widget's layout. Draws the designer tree into a render target this handler owns, so it never touches a window back buffer: an unfocused, minimised or busy editor renders the same, and the designer tab does not need to be open. Bindings and Construct of the captured widget do not run, so texts are the authored defaults. One caveat on a freshly started editor: a streamed texture drawn for the first time in that session can come out at a low mip (a flat block instead of the icon) - capture a second time and it is correct. The result reports brushTextures and renderPasses to make that visible. Size defaults to the root's desired size; width+height override it, and a root that reports no usable size falls back to 1920x1080 (reported as sizeSource). Params: assetPath, filename?, width?, height?, dpiScale?, preserveAlpha?", "capture_widget",
-        (p) => ({ assetPath: p.assetPath, filename: p.filename, width: p.width, height: p.height, dpiScale: p.dpiScale, preserveAlpha: p.preserveAlpha })),
+      description: "Render a WidgetBlueprint to a PNG off-screen and return the file path - the way to SEE a widget's layout. Draws the designer tree into a render target the handler owns, so it never touches a window back buffer: an unfocused, minimised or busy editor renders the same, and the designer tab does not need to be open. Bindings and Construct of the captured widget do not run, so texts are the authored defaults. Size defaults to the root's desired size; width+height override it, and a root that reports no usable size falls back to 1920x1080 (reported as sizeSource). Params: assetPath, filename?, width?, height?, dpiScale?, preserveAlpha?",
       timeoutMs: 120_000,
+      // Rendered twice on purpose. A streamed texture met for the first time in
+      // an editor session comes out at a low mip - a flat block instead of the
+      // icon - and nothing inside one handler call fixes it: pinning the mips
+      // resident, flushing the streamer, rebuilding the Slate widget and ticking
+      // Slate were all measured and all failed. Returning from the call is what
+      // works, because the editor completes a frame in between, so the first
+      // render here is a warm-up and the answer is the second one.
+      handler: async (ctx, p) => {
+        const params = {
+          assetPath: p.assetPath,
+          filename: p.filename,
+          width: p.width,
+          height: p.height,
+          dpiScale: p.dpiScale,
+          preserveAlpha: p.preserveAlpha,
+        };
+        await ctx.bridge.call("capture_widget", params, 120_000);
+        return ctx.bridge.call("capture_widget", params, 120_000);
+      },
     },
     get_details:       bp("Inspect widget (curated subset). Params: assetPath, widgetName", "get_widget_details"),
     get_properties:    bp("Full reflected property dump for a widget - every UPROPERTY (RenderOpacity, Visibility, ColorAndOpacity, Border padding/colors, Image brush TintColor/ImageSize, fonts, etc.) plus the slot block, for diagnosing visual bugs get_details omits. Pass includeSubtree to also dump children (#547). Params: assetPath, widgetName, includeSubtree?", "get_widget_properties", (p) => ({ assetPath: p.assetPath, widgetName: p.widgetName, includeSubtree: p.includeSubtree })),

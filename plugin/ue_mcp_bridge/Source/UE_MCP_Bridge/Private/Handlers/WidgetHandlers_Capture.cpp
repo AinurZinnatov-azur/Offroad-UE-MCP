@@ -265,29 +265,24 @@ TSharedPtr<FJsonValue> FWidgetHandlers::CaptureWidget(const TSharedPtr<FJsonObje
 	FlushRenderingCommands();
 
 	/*
-	 * Two rounds, and the second one rebuilds the Slate widget from scratch, so
-	 * brushes re-resolve after the streamer has caught up. This closes the case
-	 * where a texture is already loaded but its mips were not resident.
+	 * Two rounds: draw, wait for the streamer, rebuild the widget, draw again.
+	 * This covers a texture whose mips were not resident at build time.
 	 *
-	 * KNOWN LIMITATION, measured: a texture met for the FIRST time since the
-	 * editor started still renders from a low mip in this call, even though the
-	 * textures report fully streamed in and the widget was rebuilt (T_Shield,
-	 * neverStream=false, comes out a four-tone block). A second capture call in
-	 * the same editor session is correct. Whatever holds the stale resource
-	 * survives both a widget rebuild and a streamer flush inside one game-thread
-	 * tick, so it is likely resolved on a Slate tick this off-screen path never
-	 * runs. Not chased further; callers who need certainty on a cold editor
-	 * should capture twice.
+	 * It does NOT cover a texture met for the first time in an editor session -
+	 * that one renders from a low mip no matter what is done inside a single
+	 * handler call (pinning mips, flushing the streamer, rebuilding the widget and
+	 * ticking Slate were all measured and all failed). Only returning from the
+	 * call and letting the editor complete a frame fixes it, so the server-side
+	 * action calls this handler twice and keeps the second frame.
 	 */
 	constexpr int32 MCPWidgetCaptureRoundCount = 2;
 	for (int32 Round = 0; Round < MCPWidgetCaptureRoundCount; ++Round)
 	{
 		if (Round > 0)
 		{
-			// Drop the Slate wrapper and build it again, so brushes re-resolve
-			// against the now-resident textures.
 			Scope.Slate.Reset();
 			Scope.Tree->RootWidget->ReleaseSlateResources(true);
+			FlushRenderingCommands();
 			SlateWidget = Scope.Tree->RootWidget->TakeWidget();
 			Scope.Slate = SlateWidget;
 			SlateWidget->SlatePrepass(DpiScale);
