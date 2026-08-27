@@ -2170,11 +2170,10 @@ TSharedPtr<FJsonValue> FAssetHandlers::SaveAsset(const TSharedPtr<FJsonObject>& 
 			}
 			TArray<UPackage*> Packages{ Package };
 			// A save of a source-controlled package checks it out first, which under Git
-			// LFS locking is a network round trip and a team-visible lock (#SC).
-			const FMCPSourceControlSnapshot SCBefore = MCPSnapshotSourceControl(Packages);
+			// LFS locking is a network round trip and a team-visible lock.
 			const double SaveStartSeconds = FPlatformTime::Seconds();
 			bSuccess = UEditorLoadingAndSavingUtils::SavePackages(Packages, /*bOnlyDirty=*/false);
-			MCPWriteSourceControlReport(Result, SCBefore, Packages, FPlatformTime::Seconds() - SaveStartSeconds);
+			MCPWriteSourceControlReport(Result, Packages, FPlatformTime::Seconds() - SaveStartSeconds);
 			Result->SetStringField(TEXT("package"), Package->GetName());
 			DescribeOnDisk(Result, Package->GetName());
 		}
@@ -2187,10 +2186,9 @@ TSharedPtr<FJsonValue> FAssetHandlers::SaveAsset(const TSharedPtr<FJsonObject>& 
 			{
 				Packages.Add(PreSavePackage);
 			}
-			const FMCPSourceControlSnapshot SCBefore = MCPSnapshotSourceControl(Packages);
 			const double SaveStartSeconds = FPlatformTime::Seconds();
 			bSuccess = UEditorAssetLibrary::SaveAsset(AssetPath);
-			MCPWriteSourceControlReport(Result, SCBefore, Packages, FPlatformTime::Seconds() - SaveStartSeconds);
+			MCPWriteSourceControlReport(Result, Packages, FPlatformTime::Seconds() - SaveStartSeconds);
 			if (UObject* Asset = FindObject<UObject>(nullptr, *AssetPath))
 			{
 				if (UPackage* Package = Asset->GetOutermost())

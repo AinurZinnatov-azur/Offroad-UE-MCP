@@ -6,6 +6,7 @@
 #include "ISourceControlModule.h"
 #include "ISourceControlProvider.h"
 #include "ISourceControlState.h"
+#include "Misc/PackageName.h"
 #include "SourceControlHelpers.h"
 #include "UObject/Package.h"
 
@@ -13,77 +14,77 @@
  * Saving an asset that is under source control checks it out, and with Git LFS
  * locking that means a network round trip per file plus a lock the rest of the
  * team can see. Both were invisible in the bridge's answers: a save reported
- * success while it had just locked a map for everyone else. These helpers let a
- * handler report what its save actually did to source control.
+ * success while it had just locked a map for everyone else. This reports what
+ * source control holds once the save is done.
+ *
+ * It reports state, not a diff. A diff needs a reading from before the save,
+ * and the provider's cache still describes the state from before *that* - which
+ * made a delta come back empty on a package the provider had just added. State
+ * after the fact answers the question that matters anyway: is this file locked
+ * right now.
  */
 
-struct FMCPSourceControlSnapshot
+struct FMCPSourceControlReport
 {
 	bool bEnabled = false;
 	bool bAvailable = false;
 	FString Provider = TEXT("None");
 	/* Packages held checked out - under Git LFS that is a team-visible lock. */
-	TSet<FString> CheckedOut;
+	TArray<FString> CheckedOut;
 	/* Packages merely marked for add: a local index entry, no lock anywhere. */
-	TSet<FString> Added;
+	TArray<FString> MarkedForAdd;
 };
 
-/** Records provider state plus which of these packages are already checked out. */
-inline FMCPSourceControlSnapshot MCPSnapshotSourceControl(const TArray<UPackage*>& Packages)
+/**
+ * Reads how these packages stand with source control, refreshing the provider
+ * in ONE batched request rather than per file - a per-file ForceUpdate measured
+ * about 5s of overhead on a single save.
+ */
+inline FMCPSourceControlReport MCPReadSourceControl(const TArray<UPackage*>& Packages)
 {
-	FMCPSourceControlSnapshot Snapshot;
+	FMCPSourceControlReport Report;
 
 	ISourceControlModule& Module = ISourceControlModule::Get();
-	Snapshot.bEnabled = Module.IsEnabled();
-	if (!Snapshot.bEnabled)
+	Report.bEnabled = Module.IsEnabled();
+	if (!Report.bEnabled)
 	{
-		return Snapshot;
+		return Report;
 	}
 
 	ISourceControlProvider& Provider = Module.GetProvider();
-	Snapshot.Provider = Provider.GetName().ToString();
-	Snapshot.bAvailable = Provider.IsAvailable();
-	if (!Snapshot.bAvailable)
+	Report.Provider = Provider.GetName().ToString();
+	Report.bAvailable = Provider.IsAvailable();
+	if (!Report.bAvailable || Packages.Num() == 0)
 	{
-		return Snapshot;
+		return Report;
 	}
 
-	for (UPackage* Package : Packages)
+	TArray<FSourceControlStateRef> States;
+	if (Provider.GetState(Packages, States, EStateCacheUsage::ForceUpdate) != ECommandResult::Succeeded)
 	{
-		if (!Package)
-		{
-			continue;
-		}
-		const FString Filename = USourceControlHelpers::PackageFilename(Package);
-		// Use the cached state only: asking the provider to refresh here would add
-		// the very network round trip this report exists to make visible.
-		FSourceControlStatePtr State = Provider.GetState(Filename, EStateCacheUsage::Use);
-		if (!State.IsValid())
-		{
-			continue;
-		}
-		// Git reports a marked-for-add file as checked out too. Calling that a lock
-		// was wrong: adding a brand new asset touches only the local index.
+		return Report;
+	}
+
+	for (const FSourceControlStateRef& State : States)
+	{
+		const FString PackageName = FPackageName::FilenameToLongPackageName(State->GetFilename());
+		// Git reports a marked-for-add file as checked out too, and calling that a
+		// lock was wrong: adding a brand new asset touches only the local index.
 		if (State->IsAdded())
 		{
-			Snapshot.Added.Add(Package->GetName());
+			Report.MarkedForAdd.Add(PackageName);
 		}
 		else if (State->IsCheckedOut())
 		{
-			Snapshot.CheckedOut.Add(Package->GetName());
+			Report.CheckedOut.Add(PackageName);
 		}
 	}
-	return Snapshot;
+	return Report;
 }
 
-/**
- * Writes a `sourceControl` block onto Result: the provider, how long the save
- * spent, and the packages this operation newly checked out (with Git LFS that
- * is the list of files it locked for the team).
- */
+/** Writes a `sourceControl` block describing the provider and what it holds. */
 inline void MCPWriteSourceControlReport(
 	TSharedPtr<FJsonObject> Result,
-	const FMCPSourceControlSnapshot& Before,
 	const TArray<UPackage*>& Packages,
 	double ElapsedSeconds)
 {
@@ -92,45 +93,37 @@ inline void MCPWriteSourceControlReport(
 		return;
 	}
 
+	const FMCPSourceControlReport Report = MCPReadSourceControl(Packages);
+
 	TSharedPtr<FJsonObject> Block = MakeShared<FJsonObject>();
-	Block->SetStringField(TEXT("provider"), Before.Provider);
-	Block->SetBoolField(TEXT("enabled"), Before.bEnabled);
-	Block->SetBoolField(TEXT("available"), Before.bAvailable);
+	Block->SetStringField(TEXT("provider"), Report.Provider);
+	Block->SetBoolField(TEXT("enabled"), Report.bEnabled);
+	Block->SetBoolField(TEXT("available"), Report.bAvailable);
 	Block->SetNumberField(TEXT("elapsedMs"), FMath::RoundToInt(ElapsedSeconds * 1000.0));
 
-	TArray<TSharedPtr<FJsonValue>> NewlyCheckedOut;
-	TArray<TSharedPtr<FJsonValue>> NewlyAdded;
-	if (Before.bEnabled && Before.bAvailable)
+	auto ToJsonArray = [](const TArray<FString>& Names)
 	{
-		const FMCPSourceControlSnapshot After = MCPSnapshotSourceControl(Packages);
-		for (const FString& PackageName : After.CheckedOut)
+		TArray<TSharedPtr<FJsonValue>> Out;
+		for (const FString& Name : Names)
 		{
-			if (!Before.CheckedOut.Contains(PackageName))
-			{
-				NewlyCheckedOut.Add(MakeShared<FJsonValueString>(PackageName));
-			}
+			Out.Add(MakeShared<FJsonValueString>(Name));
 		}
-		for (const FString& PackageName : After.Added)
-		{
-			if (!Before.Added.Contains(PackageName))
-			{
-				NewlyAdded.Add(MakeShared<FJsonValueString>(PackageName));
-			}
-		}
-	}
-	Block->SetArrayField(TEXT("checkedOutByThisCall"), NewlyCheckedOut);
-	Block->SetArrayField(TEXT("markedForAddByThisCall"), NewlyAdded);
-	if (NewlyCheckedOut.Num() > 0)
+		return Out;
+	};
+	Block->SetArrayField(TEXT("checkedOut"), ToJsonArray(Report.CheckedOut));
+	Block->SetArrayField(TEXT("markedForAdd"), ToJsonArray(Report.MarkedForAdd));
+
+	if (Report.CheckedOut.Num() > 0)
 	{
 		Block->SetStringField(
 			TEXT("note"),
-			TEXT("These packages were checked out to be written. Under Git LFS locking that is a lock other people can see - release it if the change is not being kept."));
+			TEXT("These packages are checked out. Under Git LFS locking that is a lock other people can see - release it if the change is not being kept."));
 	}
-	else if (NewlyAdded.Num() > 0)
+	else if (Report.MarkedForAdd.Num() > 0)
 	{
 		Block->SetStringField(
 			TEXT("note"),
-			TEXT("These packages were marked for add, which is a local index entry only - no lock was taken."));
+			TEXT("These packages are marked for add, which is a local index entry only - no lock was taken."));
 	}
 
 	Result->SetObjectField(TEXT("sourceControl"), Block);
