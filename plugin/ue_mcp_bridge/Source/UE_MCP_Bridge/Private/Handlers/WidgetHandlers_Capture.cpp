@@ -254,15 +254,44 @@ TSharedPtr<FJsonValue> FWidgetHandlers::CaptureWidget(const TSharedPtr<FJsonObje
 		Texture->SetForceMipLevelsToBeResident(ForceResidentSeconds);
 	}
 
-	int32 TexturesPending = BrushTextures.Num();
+	int32 TexturesPending = 0;
 	int32 PassesDrawn = 0;
-	constexpr int32 MaxPasses = 8;
-	while (PassesDrawn < MaxPasses)
+	for (UTexture* Texture : BrushTextures)
 	{
-		Scope.Renderer->DrawWidget(Scope.RenderTarget.Get(), SlateWidget, DpiScale, DrawSize, /*DeltaTime=*/0.f);
-		FlushRenderingCommands();
-		++PassesDrawn;
+		Texture->WaitForStreaming();
+	}
+	IStreamingManager::Get().StreamAllResources(0.0f);
+	IStreamingManager::Get().BlockTillAllRequestsFinished();
+	FlushRenderingCommands();
 
+	/*
+	 * Two rounds, and the second one rebuilds the Slate widget from scratch.
+	 * Making the textures resident is not sufficient on its own: Slate resolves a
+	 * brush to a shader resource when the widget is first built and keeps using
+	 * that handle, so a texture that was still at a low mip at build time keeps
+	 * rendering at that mip for the life of the widget. That is exactly why a
+	 * second capture call used to come out correct while the first did not - it
+	 * built a new widget. Doing both rounds here makes one call enough.
+	 */
+	constexpr int32 MCPWidgetCaptureRoundCount = 2;
+	for (int32 Round = 0; Round < MCPWidgetCaptureRoundCount; ++Round)
+	{
+		if (Round > 0)
+		{
+			// Drop the Slate wrapper and build it again, so brushes re-resolve
+			// against the now-resident textures.
+			Scope.Slate.Reset();
+			Scope.Tree->RootWidget->ReleaseSlateResources(true);
+			SlateWidget = Scope.Tree->RootWidget->TakeWidget();
+			Scope.Slate = SlateWidget;
+			SlateWidget->SlatePrepass(DpiScale);
+		}
+		for (int32 Pass = 0; Pass < MCPWidgetCapturePassCount; ++Pass)
+		{
+			Scope.Renderer->DrawWidget(Scope.RenderTarget.Get(), SlateWidget, DpiScale, DrawSize, /*DeltaTime=*/0.f);
+			FlushRenderingCommands();
+			++PassesDrawn;
+		}
 		IStreamingManager::Get().StreamAllResources(0.0f);
 		IStreamingManager::Get().BlockTillAllRequestsFinished();
 		for (UTexture* Texture : BrushTextures)
@@ -270,23 +299,12 @@ TSharedPtr<FJsonValue> FWidgetHandlers::CaptureWidget(const TSharedPtr<FJsonObje
 			Texture->WaitForStreaming();
 		}
 		FlushRenderingCommands();
-
-		TexturesPending = 0;
-		for (UTexture* Texture : BrushTextures)
+	}
+	for (UTexture* Texture : BrushTextures)
+	{
+		if (!Texture->IsFullyStreamedIn())
 		{
-			if (!Texture->IsFullyStreamedIn())
-			{
-				++TexturesPending;
-			}
-		}
-		// One more pass after everything is resident, so the frame is drawn from
-		// the full-resolution mips rather than the ones the last pass sampled.
-		// The font atlas needs that second pass anyway.
-		if (TexturesPending == 0 && PassesDrawn >= MCPWidgetCapturePassCount)
-		{
-			Scope.Renderer->DrawWidget(Scope.RenderTarget.Get(), SlateWidget, DpiScale, DrawSize, /*DeltaTime=*/0.f);
-			FlushRenderingCommands();
-			break;
+			++TexturesPending;
 		}
 	}
 
