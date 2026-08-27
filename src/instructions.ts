@@ -59,6 +59,7 @@ ${CATEGORIES}.
 • Use reflection(action="reflect_class") to understand any UE class's properties.
 • asset(action="search", query="/Game/Characters/*") accepts wildcards.
 • For BP scripting: blueprint(action="search_node_types") → blueprint(action="add_node") → blueprint(action="connect_pins").
+• After authoring or changing a widget's layout, look at it: widget(action="capture", assetPath="...") renders the WidgetBlueprint to a PNG off-screen - read the image and verify the layout before calling the work done.
 • editor(action="execute_python") is the escape hatch for any Unreal Python API call.
 • Editor lifecycle: editor(action="stop_editor") / editor(action="start_editor") / editor(action="restart_editor") manage the UE process. editor(action="build_project") builds the project C++ code (stop the editor first).
 • editor(action="hot_reload") triggers Live Coding compilation without restarting the editor.

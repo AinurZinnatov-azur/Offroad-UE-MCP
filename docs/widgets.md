@@ -22,6 +22,23 @@ of confusion:
   before PIE starts returns an error rather than quietly answering with an
   Editor Utility Widget.
 
+## Verify authored layout by looking at it
+
+After building or changing a Widget Blueprint's layout, render it and look at
+the result: `widget(capture)` draws the designer tree off-screen into a PNG and
+returns the file path.
+
+```
+widget(action="capture", assetPath="/Game/UI/WBP_MyScreen")
+```
+
+Read the image and compare it against what was asked for before calling the
+work done - a tree that reads correctly can still lay out wrong. Two properties
+of the render matter here: the editor needs neither focus nor an open designer
+tab, because nothing is read from a window; and bindings and Construct do not
+run, so texts are the authored defaults. Size defaults to the root's desired
+size, with optional `width`/`height` overrides.
+
 ## Where the runtime actions stop
 
 The runtime actions here are point-in-time: one read of the current state, or
