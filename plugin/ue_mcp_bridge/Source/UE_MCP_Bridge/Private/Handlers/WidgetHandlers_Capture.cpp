@@ -265,13 +265,19 @@ TSharedPtr<FJsonValue> FWidgetHandlers::CaptureWidget(const TSharedPtr<FJsonObje
 	FlushRenderingCommands();
 
 	/*
-	 * Two rounds, and the second one rebuilds the Slate widget from scratch.
-	 * Making the textures resident is not sufficient on its own: Slate resolves a
-	 * brush to a shader resource when the widget is first built and keeps using
-	 * that handle, so a texture that was still at a low mip at build time keeps
-	 * rendering at that mip for the life of the widget. That is exactly why a
-	 * second capture call used to come out correct while the first did not - it
-	 * built a new widget. Doing both rounds here makes one call enough.
+	 * Two rounds, and the second one rebuilds the Slate widget from scratch, so
+	 * brushes re-resolve after the streamer has caught up. This closes the case
+	 * where a texture is already loaded but its mips were not resident.
+	 *
+	 * KNOWN LIMITATION, measured: a texture met for the FIRST time since the
+	 * editor started still renders from a low mip in this call, even though the
+	 * textures report fully streamed in and the widget was rebuilt (T_Shield,
+	 * neverStream=false, comes out a four-tone block). A second capture call in
+	 * the same editor session is correct. Whatever holds the stale resource
+	 * survives both a widget rebuild and a streamer flush inside one game-thread
+	 * tick, so it is likely resolved on a Slate tick this off-screen path never
+	 * runs. Not chased further; callers who need certainty on a cold editor
+	 * should capture twice.
 	 */
 	constexpr int32 MCPWidgetCaptureRoundCount = 2;
 	for (int32 Round = 0; Round < MCPWidgetCaptureRoundCount; ++Round)
