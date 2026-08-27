@@ -5,7 +5,10 @@
 #include "Blueprint/WidgetBlueprintGeneratedClass.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Widget.h"
+#include "ContentStreaming.h"
 #include "EditorScriptingUtilities/Public/EditorAssetLibrary.h"
+#include "Engine/Texture.h"
+#include "Styling/SlateBrush.h"
 #include "Engine/TextureDefines.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "IImageWrapper.h"
@@ -40,8 +43,50 @@ namespace
 	constexpr int32 MCPWidgetCaptureFallbackWidth = 1920;
 	constexpr int32 MCPWidgetCaptureFallbackHeight = 1080;
 
-	/* The first pass populates the font atlas; a single pass yields a frame with no text. */
+	/*
+	 * The first pass populates the font atlas and asks the streamer for the
+	 * textures the widget draws; a single pass yields a frame with no text, and
+	 * one without the streaming wait yields a streamed texture at its lowest mip
+	 * (T_Shield, neverStream=false, came out as a flat grey square).
+	 */
 	constexpr int32 MCPWidgetCapturePassCount = 2;
+
+
+	/*
+	 * Textures a widget draws are streamed, and an off-screen render gives the
+	 * streamer no on-screen size to work from: it keeps a low mip, which shows up
+	 * as a flat block (T_Shield) or a blurred icon. Blocking on the streamer is not
+	 * enough - the mips have to be requested as resident first. So collect every
+	 * texture referenced by a brush anywhere in the tree, including brushes nested
+	 * inside style structs (FButtonStyle, FSliderStyle and friends).
+	 */
+	void MCPCollectBrushTextures(const UStruct* Struct, const void* Data, TSet<UTexture*>& OutTextures, int32 Depth = 0)
+	{
+		constexpr int32 MaxStructDepth = 5;
+		if (!Struct || !Data || Depth > MaxStructDepth)
+		{
+			return;
+		}
+		for (TFieldIterator<FProperty> It(Struct); It; ++It)
+		{
+			FStructProperty* StructProp = CastField<FStructProperty>(*It);
+			if (!StructProp)
+			{
+				continue;
+			}
+			const void* Inner = StructProp->ContainerPtrToValuePtr<void>(Data);
+			if (StructProp->Struct == FSlateBrush::StaticStruct())
+			{
+				const FSlateBrush* Brush = static_cast<const FSlateBrush*>(Inner);
+				if (UTexture* Texture = Cast<UTexture>(Brush->GetResourceObject()))
+				{
+					OutTextures.Add(Texture);
+				}
+				continue;
+			}
+			MCPCollectBrushTextures(StructProp->Struct, Inner, OutTextures, Depth + 1);
+		}
+	}
 
 	/* Releases the Slate wrapper and the render target on every exit path. */
 	struct FMCPWidgetCaptureScope
@@ -187,6 +232,30 @@ TSharedPtr<FJsonValue> FWidgetHandlers::CaptureWidget(const TSharedPtr<FJsonObje
 	if (!Scope.RenderTarget.IsValid())
 	{
 		return MCPError(FString::Printf(TEXT("Could not create a %dx%d render target"), Size.X, Size.Y));
+	}
+
+	// Pin every brush texture at full resolution before drawing, then wait for it.
+	// Without this the first capture of a streamed texture renders a low mip.
+	{
+		TSet<UTexture*> BrushTextures;
+		constexpr float ForceResidentSeconds = 30.0f;
+		Scope.Tree->ForEachWidget([&BrushTextures](UWidget* Widget)
+		{
+			if (Widget)
+			{
+				MCPCollectBrushTextures(Widget->GetClass(), Widget, BrushTextures);
+			}
+		});
+		for (UTexture* Texture : BrushTextures)
+		{
+			Texture->SetForceMipLevelsToBeResident(ForceResidentSeconds);
+		}
+		IStreamingManager::Get().StreamAllResources(0.0f);
+		for (UTexture* Texture : BrushTextures)
+		{
+			Texture->WaitForStreaming();
+		}
+		FlushRenderingCommands();
 	}
 
 	for (int32 Pass = 0; Pass < MCPWidgetCapturePassCount; ++Pass)
