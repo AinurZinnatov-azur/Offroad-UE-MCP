@@ -198,7 +198,12 @@ namespace
 	/** Edit-visible properties whose exported text differs between two
 	 *  same-class objects (a widget or its slot). Non-edit properties are
 	 *  skipped: the designer cannot change them, so a difference there is
-	 *  serialization noise, not an authored change. */
+	 *  serialization noise, not an authored change. CPF_TextExportTransient
+	 *  properties are skipped too: that is the exact flag the engine marks a
+	 *  property with when its exported text is not meant to identify state
+	 *  (e.g. UWidget::Slot exports the instanced slot subobject's bare,
+	 *  auto-numbered name, which differs by construction order rather than by
+	 *  authored intent). */
 	void CompareExportedProperties(UObject* ObjA, UObject* ObjB, const FString& OwnerName,
 		const FString& PkgA, const FString& PkgB, TArray<TSharedPtr<FJsonValue>>& Out)
 	{
@@ -209,7 +214,7 @@ namespace
 		for (TFieldIterator<FProperty> It(ObjA->GetClass()); It; ++It)
 		{
 			FProperty* Prop = *It;
-			if (Prop->HasAnyPropertyFlags(CPF_Transient | CPF_DuplicateTransient | CPF_Deprecated))
+			if (Prop->HasAnyPropertyFlags(CPF_Transient | CPF_DuplicateTransient | CPF_Deprecated | CPF_TextExportTransient))
 			{
 				continue;
 			}
@@ -246,7 +251,40 @@ namespace
 		const FString PkgB = B->GetOutermost()->GetName();
 		const TMap<FString, FWidgetSnapshot> TA = IndexWidgetTree(A);
 		const TMap<FString, FWidgetSnapshot> TB = IndexWidgetTree(B);
-		TArray<TSharedPtr<FJsonValue>> Added, Removed, Retyped, Reparented, PropertyChanged, SlotChanged;
+
+		/** Per-parent ordered sibling names for one side, filtered down to
+		 *  names present on the other side. Inserting or removing a sibling
+		 *  shifts everyone's raw GetChildIndex(); filtering to survivors first
+		 *  means the relative order compared below only moves when the
+		 *  surviving widgets were themselves actually reordered. */
+		auto BuildFilteredSiblingOrder = [](const TMap<FString, FWidgetSnapshot>& Tree, const TMap<FString, FWidgetSnapshot>& OtherTree)
+		{
+			TMap<FString, TArray<FString>> ByParent;
+			for (const auto& Pair : Tree)
+			{
+				if (Pair.Value.ParentName.IsEmpty())
+				{
+					continue; // the tree root has no siblings to order
+				}
+				ByParent.FindOrAdd(Pair.Value.ParentName).Add(Pair.Key);
+			}
+			for (auto& ParentPair : ByParent)
+			{
+				ParentPair.Value.Sort([&Tree](const FString& NameA, const FString& NameB)
+				{
+					return Tree[NameA].IndexInParent < Tree[NameB].IndexInParent;
+				});
+				ParentPair.Value.RemoveAll([&OtherTree](const FString& Name)
+				{
+					return !OtherTree.Contains(Name);
+				});
+			}
+			return ByParent;
+		};
+		const TMap<FString, TArray<FString>> SiblingOrderA = BuildFilteredSiblingOrder(TA, TB);
+		const TMap<FString, TArray<FString>> SiblingOrderB = BuildFilteredSiblingOrder(TB, TA);
+
+		TArray<TSharedPtr<FJsonValue>> Added, Removed, Retyped, Reparented, Reordered, PropertyChanged, SlotChanged;
 		auto WidgetRef = [](const FString& Name, const FWidgetSnapshot& S)
 		{
 			TSharedPtr<FJsonObject> O = MakeShared<FJsonObject>();
@@ -279,7 +317,7 @@ namespace
 				Retyped.Add(MakeShared<FJsonValueObject>(O));
 				continue; // property compare across classes is meaningless
 			}
-			if (SB->ParentName != Pair.Value.ParentName || SB->IndexInParent != Pair.Value.IndexInParent)
+			if (SB->ParentName != Pair.Value.ParentName)
 			{
 				TSharedPtr<FJsonObject> O = MakeShared<FJsonObject>();
 				O->SetStringField(TEXT("name"), Pair.Key);
@@ -289,11 +327,30 @@ namespace
 				O->SetNumberField(TEXT("toIndex"), SB->IndexInParent);
 				Reparented.Add(MakeShared<FJsonValueObject>(O));
 			}
+			else if (!Pair.Value.ParentName.IsEmpty())
+			{
+				// Same parent on both sides: a moved-in/out sibling is not a
+				// reorder of this widget, so compare position among the
+				// siblings that exist on both sides rather than raw indices.
+				const TArray<FString>* OrderA = SiblingOrderA.Find(Pair.Value.ParentName);
+				const TArray<FString>* OrderB = SiblingOrderB.Find(SB->ParentName);
+				const int32 FromIndex = OrderA ? OrderA->IndexOfByKey(Pair.Key) : INDEX_NONE;
+				const int32 ToIndex = OrderB ? OrderB->IndexOfByKey(Pair.Key) : INDEX_NONE;
+				if (FromIndex != INDEX_NONE && ToIndex != INDEX_NONE && FromIndex != ToIndex)
+				{
+					TSharedPtr<FJsonObject> O = MakeShared<FJsonObject>();
+					O->SetStringField(TEXT("name"), Pair.Key);
+					O->SetStringField(TEXT("parent"), Pair.Value.ParentName);
+					O->SetNumberField(TEXT("fromIndex"), FromIndex);
+					O->SetNumberField(TEXT("toIndex"), ToIndex);
+					Reordered.Add(MakeShared<FJsonValueObject>(O));
+				}
+			}
 			CompareExportedProperties(Pair.Value.Widget, SB->Widget, Pair.Key, PkgA, PkgB, PropertyChanged);
 			CompareExportedProperties(Pair.Value.Widget->Slot, SB->Widget->Slot, Pair.Key, PkgA, PkgB, SlotChanged);
 		}
-		const int32 TreeChanges = Added.Num() + Removed.Num() + Retyped.Num()
-			+ Reparented.Num() + PropertyChanged.Num() + SlotChanged.Num();
+		const int32 TreeChanges = Added.Num() + Removed.Num() + Retyped.Num() + Reparented.Num()
+			+ Reordered.Num() + PropertyChanged.Num() + SlotChanged.Num();
 		if (TreeChanges > 0)
 		{
 			TSharedPtr<FJsonObject> Tree = MakeShared<FJsonObject>();
@@ -301,6 +358,7 @@ namespace
 			Tree->SetArrayField(TEXT("removed"), Removed);
 			Tree->SetArrayField(TEXT("retyped"), Retyped);
 			Tree->SetArrayField(TEXT("reparented"), Reparented);
+			Tree->SetArrayField(TEXT("reordered"), Reordered);
 			Tree->SetArrayField(TEXT("propertyChanged"), PropertyChanged);
 			Tree->SetArrayField(TEXT("slotChanged"), SlotChanged);
 			Result->SetObjectField(TEXT("widgetTree"), Tree);
@@ -337,7 +395,11 @@ namespace
 		for (const auto& Pair : AnimsA)
 		{
 			UWidgetAnimation* const* Other = AnimsB.Find(Pair.Key);
-			if (!Other) { AnimRemoved.Add(Pair.Key); continue; }
+			if (!Other)
+			{
+				AnimRemoved.Add(Pair.Key);
+				continue;
+			}
 			if (AnimationSummary(Pair.Value) != AnimationSummary(*Other)) AnimChanged.Add(Pair.Key);
 		}
 		if (AnimAdded.Num() || AnimRemoved.Num() || AnimChanged.Num())
