@@ -13,8 +13,12 @@
  * Covers parent class, variables, functions/macros, components, CDO default
  * values (inherited properties included, package paths normalized), and
  * per-graph node and connection deltas, keyed on the stable node GUID so a
- * moved or edited node is matched rather than reported as remove+add. Output
- * is a structured JSON delta plus a human-readable summary.
+ * moved or edited node is matched rather than reported as remove+add. When
+ * the Blueprint is a UWidgetBlueprint, also covers the widget tree (added,
+ * removed, retyped, reparented, propertyChanged, slotChanged), animations
+ * (added, removed, changed) and designer bindings (added, removed) - designer
+ * state a plain graph/CDO diff cannot see. Output is a structured JSON delta
+ * plus a human-readable summary.
  *
  * Follow-ups (documented, not yet wired): loading an arbitrary source-control
  * revision into a transient package so the "to" side can be a depot revision

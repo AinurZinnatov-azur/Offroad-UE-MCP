@@ -8,6 +8,12 @@
 #include "Engine/SimpleConstructionScript.h"
 #include "Engine/SCS_Node.h"
 #include "UObject/UnrealType.h"
+#include "WidgetBlueprint.h"
+#include "Blueprint/WidgetTree.h"
+#include "Components/PanelWidget.h"
+#include "Components/Widget.h"
+#include "Animation/WidgetAnimation.h"
+#include "MovieScene.h"
 
 // ── Structural extraction helpers ────────────────────────────────────────────
 namespace
@@ -148,6 +154,226 @@ namespace
 			Cdo->SetArrayField(TEXT("changed"), Changed);
 			Result->SetObjectField(TEXT("cdoDefaults"), Cdo);
 			ChangeCount += Changed.Num();
+		}
+	}
+
+	// ── Widget Blueprint helpers ─────────────────────────────────────────────
+	/** A widget's identity in the tree at the time of a snapshot: what class it
+	 *  is and where it sits under its parent. Keyed by widget name in the maps
+	 *  below, since names are stable across a Blueprint's lifetime. */
+	struct FWidgetSnapshot
+	{
+		UWidget* Widget = nullptr;
+		FString ClassName;
+		FString ParentName;
+		int32 IndexInParent = -1;
+	};
+
+	TMap<FString, FWidgetSnapshot> IndexWidgetTree(UWidgetBlueprint* WBP)
+	{
+		TMap<FString, FWidgetSnapshot> Out;
+		if (!WBP->WidgetTree)
+		{
+			return Out;
+		}
+		WBP->WidgetTree->ForEachWidget([&Out](UWidget* Widget)
+		{
+			if (!Widget)
+			{
+				return;
+			}
+			FWidgetSnapshot Snap;
+			Snap.Widget = Widget;
+			Snap.ClassName = Widget->GetClass()->GetName();
+			if (UPanelWidget* Parent = Widget->GetParent())
+			{
+				Snap.ParentName = Parent->GetName();
+				Snap.IndexInParent = Parent->GetChildIndex(Widget);
+			}
+			Out.Add(Widget->GetName(), Snap);
+		});
+		return Out;
+	}
+
+	/** Edit-visible properties whose exported text differs between two
+	 *  same-class objects (a widget or its slot). Non-edit properties are
+	 *  skipped: the designer cannot change them, so a difference there is
+	 *  serialization noise, not an authored change. */
+	void CompareExportedProperties(UObject* ObjA, UObject* ObjB, const FString& OwnerName,
+		const FString& PkgA, const FString& PkgB, TArray<TSharedPtr<FJsonValue>>& Out)
+	{
+		if (!ObjA || !ObjB || ObjA->GetClass() != ObjB->GetClass())
+		{
+			return;
+		}
+		for (TFieldIterator<FProperty> It(ObjA->GetClass()); It; ++It)
+		{
+			FProperty* Prop = *It;
+			if (Prop->HasAnyPropertyFlags(CPF_Transient | CPF_DuplicateTransient | CPF_Deprecated))
+			{
+				continue;
+			}
+			if (!Prop->HasAnyPropertyFlags(CPF_Edit))
+			{
+				continue;
+			}
+			FString ValA, ValB;
+			Prop->ExportText_InContainer(0, ValA, ObjA, ObjA, ObjA, PPF_None);
+			Prop->ExportText_InContainer(0, ValB, ObjB, ObjB, ObjB, PPF_None);
+			ValA.ReplaceInline(*PkgA, TEXT("<pkg>"));
+			ValB.ReplaceInline(*PkgB, TEXT("<pkg>"));
+			if (ValA == ValB)
+			{
+				continue;
+			}
+			TSharedPtr<FJsonObject> C = MakeShared<FJsonObject>();
+			C->SetStringField(TEXT("widget"), OwnerName);
+			C->SetStringField(TEXT("property"), Prop->GetName());
+			C->SetStringField(TEXT("from"), ValA.Left(MaxExportedValueLength));
+			C->SetStringField(TEXT("to"), ValB.Left(MaxExportedValueLength));
+			Out.Add(MakeShared<FJsonValueObject>(C));
+		}
+	}
+
+	/** Widget tree, animation and designer-binding deltas between two
+	 *  WidgetBlueprints - the designer-authored state a plain graph/CDO diff
+	 *  cannot see, since it lives on UWidgetBlueprint rather than the
+	 *  generated class or its graphs. */
+	void CollectWidgetBlueprintDiff(UWidgetBlueprint* A, UWidgetBlueprint* B,
+		TSharedPtr<FJsonObject> Result, int32& ChangeCount)
+	{
+		const FString PkgA = A->GetOutermost()->GetName();
+		const FString PkgB = B->GetOutermost()->GetName();
+		const TMap<FString, FWidgetSnapshot> TA = IndexWidgetTree(A);
+		const TMap<FString, FWidgetSnapshot> TB = IndexWidgetTree(B);
+		TArray<TSharedPtr<FJsonValue>> Added, Removed, Retyped, Reparented, PropertyChanged, SlotChanged;
+		auto WidgetRef = [](const FString& Name, const FWidgetSnapshot& S)
+		{
+			TSharedPtr<FJsonObject> O = MakeShared<FJsonObject>();
+			O->SetStringField(TEXT("name"), Name);
+			O->SetStringField(TEXT("class"), S.ClassName);
+			O->SetStringField(TEXT("parent"), S.ParentName);
+			return O;
+		};
+		for (const auto& Pair : TB)
+		{
+			if (!TA.Contains(Pair.Key))
+			{
+				Added.Add(MakeShared<FJsonValueObject>(WidgetRef(Pair.Key, Pair.Value)));
+			}
+		}
+		for (const auto& Pair : TA)
+		{
+			const FWidgetSnapshot* SB = TB.Find(Pair.Key);
+			if (!SB)
+			{
+				Removed.Add(MakeShared<FJsonValueObject>(WidgetRef(Pair.Key, Pair.Value)));
+				continue;
+			}
+			if (SB->ClassName != Pair.Value.ClassName)
+			{
+				TSharedPtr<FJsonObject> O = MakeShared<FJsonObject>();
+				O->SetStringField(TEXT("name"), Pair.Key);
+				O->SetStringField(TEXT("fromClass"), Pair.Value.ClassName);
+				O->SetStringField(TEXT("toClass"), SB->ClassName);
+				Retyped.Add(MakeShared<FJsonValueObject>(O));
+				continue; // property compare across classes is meaningless
+			}
+			if (SB->ParentName != Pair.Value.ParentName || SB->IndexInParent != Pair.Value.IndexInParent)
+			{
+				TSharedPtr<FJsonObject> O = MakeShared<FJsonObject>();
+				O->SetStringField(TEXT("name"), Pair.Key);
+				O->SetStringField(TEXT("fromParent"), Pair.Value.ParentName);
+				O->SetNumberField(TEXT("fromIndex"), Pair.Value.IndexInParent);
+				O->SetStringField(TEXT("toParent"), SB->ParentName);
+				O->SetNumberField(TEXT("toIndex"), SB->IndexInParent);
+				Reparented.Add(MakeShared<FJsonValueObject>(O));
+			}
+			CompareExportedProperties(Pair.Value.Widget, SB->Widget, Pair.Key, PkgA, PkgB, PropertyChanged);
+			CompareExportedProperties(Pair.Value.Widget->Slot, SB->Widget->Slot, Pair.Key, PkgA, PkgB, SlotChanged);
+		}
+		const int32 TreeChanges = Added.Num() + Removed.Num() + Retyped.Num()
+			+ Reparented.Num() + PropertyChanged.Num() + SlotChanged.Num();
+		if (TreeChanges > 0)
+		{
+			TSharedPtr<FJsonObject> Tree = MakeShared<FJsonObject>();
+			Tree->SetArrayField(TEXT("added"), Added);
+			Tree->SetArrayField(TEXT("removed"), Removed);
+			Tree->SetArrayField(TEXT("retyped"), Retyped);
+			Tree->SetArrayField(TEXT("reparented"), Reparented);
+			Tree->SetArrayField(TEXT("propertyChanged"), PropertyChanged);
+			Tree->SetArrayField(TEXT("slotChanged"), SlotChanged);
+			Result->SetObjectField(TEXT("widgetTree"), Tree);
+			ChangeCount += TreeChanges;
+		}
+
+		// Animations: compare a shallow summary. Start/end, bound widget names
+		// and track count catch add/remove/retarget and most edits; keyframe
+		// value tweaks are NOT detected - documented v1 limit, the agent falls
+		// back to widget(read_animations) on both versions when it matters.
+		auto AnimationSummary = [](UWidgetAnimation* Anim) -> FString
+		{
+			TArray<FString> Parts;
+			Parts.Add(FString::SanitizeFloat(Anim->GetStartTime()));
+			Parts.Add(FString::SanitizeFloat(Anim->GetEndTime()));
+			if (UMovieScene* Scene = Anim->GetMovieScene())
+			{
+				TArray<FString> Bound;
+				for (int32 i = 0; i < Scene->GetPossessableCount(); ++i)
+				{
+					Bound.Add(Scene->GetPossessable(i).GetName());
+				}
+				Bound.Sort();
+				Parts.Append(Bound);
+				Parts.Add(FString::FromInt(Scene->GetTracks().Num()));
+			}
+			return FString::Join(Parts, TEXT("|"));
+		};
+		TMap<FString, UWidgetAnimation*> AnimsA, AnimsB;
+		for (UWidgetAnimation* Anim : A->Animations) if (Anim) AnimsA.Add(Anim->GetName(), Anim);
+		for (UWidgetAnimation* Anim : B->Animations) if (Anim) AnimsB.Add(Anim->GetName(), Anim);
+		TArray<FString> AnimAdded, AnimRemoved, AnimChanged;
+		for (const auto& Pair : AnimsB) if (!AnimsA.Contains(Pair.Key)) AnimAdded.Add(Pair.Key);
+		for (const auto& Pair : AnimsA)
+		{
+			UWidgetAnimation* const* Other = AnimsB.Find(Pair.Key);
+			if (!Other) { AnimRemoved.Add(Pair.Key); continue; }
+			if (AnimationSummary(Pair.Value) != AnimationSummary(*Other)) AnimChanged.Add(Pair.Key);
+		}
+		if (AnimAdded.Num() || AnimRemoved.Num() || AnimChanged.Num())
+		{
+			TSharedPtr<FJsonObject> Anims = MakeShared<FJsonObject>();
+			Anims->SetArrayField(TEXT("added"), StringsToJson(AnimAdded));
+			Anims->SetArrayField(TEXT("removed"), StringsToJson(AnimRemoved));
+			Anims->SetArrayField(TEXT("changed"), StringsToJson(AnimChanged));
+			Result->SetObjectField(TEXT("animations"), Anims);
+			ChangeCount += AnimAdded.Num() + AnimRemoved.Num() + AnimChanged.Num();
+		}
+
+		// Bindings: designer property bindings, compared as identity strings.
+		// Field set mirrors ListWidgetBindings (WidgetHandlers_Properties.cpp).
+		auto BindingSet = [](UWidgetBlueprint* WBP)
+		{
+			TSet<FString> Out;
+			for (const FDelegateEditorBinding& Bind : WBP->Bindings)
+			{
+				Out.Add(FString::Printf(TEXT("%s.%s -> %s"),
+					*Bind.ObjectName, *Bind.PropertyName.ToString(), *Bind.FunctionName.ToString()));
+			}
+			return Out;
+		};
+		const TSet<FString> BindA = BindingSet(A);
+		const TSet<FString> BindB = BindingSet(B);
+		TArray<FString> BindAdded, BindRemoved;
+		for (const FString& S : BindB) if (!BindA.Contains(S)) BindAdded.Add(S);
+		for (const FString& S : BindA) if (!BindB.Contains(S)) BindRemoved.Add(S);
+		if (BindAdded.Num() || BindRemoved.Num())
+		{
+			TSharedPtr<FJsonObject> Binds = MakeShared<FJsonObject>();
+			Binds->SetArrayField(TEXT("added"), StringsToJson(BindAdded));
+			Binds->SetArrayField(TEXT("removed"), StringsToJson(BindRemoved));
+			Result->SetObjectField(TEXT("bindings"), Binds);
+			ChangeCount += BindAdded.Num() + BindRemoved.Num();
 		}
 	}
 }
@@ -304,6 +530,14 @@ TSharedPtr<FJsonValue> FDiffHandlers::DiffBlueprint(const TSharedPtr<FJsonObject
 
 	// ── CDO defaults: inherited property values the variables diff cannot see ──
 	CollectCdoDefaultsDiff(A, B, Result, ChangeCount);
+
+	// ── Widget Blueprints carry designer state the graph diff cannot see ────
+	UWidgetBlueprint* WidgetA = Cast<UWidgetBlueprint>(A);
+	UWidgetBlueprint* WidgetB = Cast<UWidgetBlueprint>(B);
+	if (WidgetA && WidgetB)
+	{
+		CollectWidgetBlueprintDiff(WidgetA, WidgetB, Result, ChangeCount);
+	}
 
 	// ── Graphs: node + connection deltas keyed on stable NodeGuid ───────────
 	const TMap<FString, UEdGraph*> GA = CollectGraphs(A);
