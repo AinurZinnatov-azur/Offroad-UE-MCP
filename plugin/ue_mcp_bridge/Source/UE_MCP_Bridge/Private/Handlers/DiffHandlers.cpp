@@ -8,6 +8,8 @@
 #include "Engine/SimpleConstructionScript.h"
 #include "Engine/SCS_Node.h"
 #include "UObject/UnrealType.h"
+#include "UObject/TextProperty.h"
+#include "Internationalization/Text.h"
 #include "WidgetBlueprint.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/PanelWidget.h"
@@ -103,11 +105,48 @@ namespace
 	 *  would dwarf the rest of the delta. */
 	constexpr int32 MaxExportedValueLength = 400;
 
-	/** Changed CDO defaults between the two generated classes. Object
-	 *  reference values embed their own package path, so both sides are
-	 *  normalized to "<pkg>" before comparing - otherwise every subobject
+	/** A single property's value from Container, normalized so it is
+	 *  comparable across two independently-loaded assets. Shared by the CDO
+	 *  defaults diff and the widget/slot property diff - both walk edit
+	 *  properties on a live UObject and need the same two normalizations:
+	 *
+	 *  - FTextProperty compares by source string (FTextInspector), not by its
+	 *    ExportText_InContainer form. That form wraps the text as
+	 *    NSLOCTEXT(Namespace, Key, "..."), and namespace/key are regenerated
+	 *    on every duplicate or resave - so two assets with byte-identical
+	 *    authored text would otherwise report a false "changed" on every
+	 *    FText property, which is exactly the resave noise a merge-conflict
+	 *    agent cannot afford to trust.
+	 *  - Everything else goes through ExportText_InContainer, then has its
+	 *    package path replaced with "<pkg>" (object references embed their
+	 *    own package path, which legitimately differs whenever A and B live
+	 *    at different paths) and its CDO owner name replaced with
+	 *    "Default__<self>_C" (a self-referencing subobject export embeds the
+	 *    owning asset's own name - e.g. duplicating BP_Original to BP_Copy
+	 *    makes an unrelated RootComponent reference read as
+	 *    "Default__BP_Copy_C:RootComponent" vs "Default__BP_Original_C:RootComponent",
+	 *    which is a renaming artifact, not an authored change). */
+	FString ExportComparableValue(FProperty* Prop, UObject* Container, const FString& Pkg, const FString& AssetName)
+	{
+		if (FTextProperty* TextProp = CastField<FTextProperty>(Prop))
+		{
+			const FText& Value = TextProp->GetPropertyValue_InContainer(Container);
+			const FString* Source = FTextInspector::GetSourceString(Value);
+			return Source ? *Source : FString();
+		}
+		FString Value;
+		Prop->ExportText_InContainer(0, Value, Container, Container, Container, PPF_None);
+		Value.ReplaceInline(*Pkg, TEXT("<pkg>"));
+		Value.ReplaceInline(*FString::Printf(TEXT("Default__%s_C"), *AssetName), TEXT("Default__<self>_C"));
+		return Value;
+	}
+
+	/** Changed CDO defaults between the two generated classes. Values are
+	 *  compared via ExportComparableValue, so package paths and the CDO's own
+	 *  asset name are normalized before comparing - otherwise every subobject
 	 *  pointer differs by construction when the assets live at different
-	 *  paths (proved on real assets: component refs were the only "diff"). */
+	 *  paths or have different names (proved on real assets: component refs
+	 *  were the only "diff"). */
 	void CollectCdoDefaultsDiff(UBlueprint* A, UBlueprint* B, TSharedPtr<FJsonObject> Result, int32& ChangeCount)
 	{
 		UClass* ClassA = A->GeneratedClass;
@@ -120,6 +159,8 @@ namespace
 		UObject* CdoB = ClassB->GetDefaultObject();
 		const FString PkgA = A->GetOutermost()->GetName();
 		const FString PkgB = B->GetOutermost()->GetName();
+		const FString AssetNameA = A->GetName();
+		const FString AssetNameB = B->GetName();
 		TArray<TSharedPtr<FJsonValue>> Changed;
 		for (TFieldIterator<FProperty> It(ClassA); It; ++It)
 		{
@@ -133,11 +174,8 @@ namespace
 			{
 				continue; // presence and type changes are the variables diff's concern
 			}
-			FString ValA, ValB;
-			PropA->ExportText_InContainer(0, ValA, CdoA, CdoA, CdoA, PPF_None);
-			PropB->ExportText_InContainer(0, ValB, CdoB, CdoB, CdoB, PPF_None);
-			ValA.ReplaceInline(*PkgA, TEXT("<pkg>"));
-			ValB.ReplaceInline(*PkgB, TEXT("<pkg>"));
+			const FString ValA = ExportComparableValue(PropA, CdoA, PkgA, AssetNameA);
+			const FString ValB = ExportComparableValue(PropB, CdoB, PkgB, AssetNameB);
 			if (ValA == ValB)
 			{
 				continue;
@@ -203,9 +241,12 @@ namespace
 	 *  property with when its exported text is not meant to identify state
 	 *  (e.g. UWidget::Slot exports the instanced slot subobject's bare,
 	 *  auto-numbered name, which differs by construction order rather than by
-	 *  authored intent). */
+	 *  authored intent). Values are compared via ExportComparableValue, which
+	 *  normalizes package paths and the owning asset's own CDO name and
+	 *  compares FText properties by source string. */
 	void CompareExportedProperties(UObject* ObjA, UObject* ObjB, const FString& OwnerName,
-		const FString& PkgA, const FString& PkgB, TArray<TSharedPtr<FJsonValue>>& Out)
+		const FString& PkgA, const FString& PkgB, const FString& AssetNameA, const FString& AssetNameB,
+		TArray<TSharedPtr<FJsonValue>>& Out)
 	{
 		if (!ObjA || !ObjB || ObjA->GetClass() != ObjB->GetClass())
 		{
@@ -222,11 +263,8 @@ namespace
 			{
 				continue;
 			}
-			FString ValA, ValB;
-			Prop->ExportText_InContainer(0, ValA, ObjA, ObjA, ObjA, PPF_None);
-			Prop->ExportText_InContainer(0, ValB, ObjB, ObjB, ObjB, PPF_None);
-			ValA.ReplaceInline(*PkgA, TEXT("<pkg>"));
-			ValB.ReplaceInline(*PkgB, TEXT("<pkg>"));
+			const FString ValA = ExportComparableValue(Prop, ObjA, PkgA, AssetNameA);
+			const FString ValB = ExportComparableValue(Prop, ObjB, PkgB, AssetNameB);
 			if (ValA == ValB)
 			{
 				continue;
@@ -249,6 +287,8 @@ namespace
 	{
 		const FString PkgA = A->GetOutermost()->GetName();
 		const FString PkgB = B->GetOutermost()->GetName();
+		const FString AssetNameA = A->GetName();
+		const FString AssetNameB = B->GetName();
 		const TMap<FString, FWidgetSnapshot> TA = IndexWidgetTree(A);
 		const TMap<FString, FWidgetSnapshot> TB = IndexWidgetTree(B);
 
@@ -346,8 +386,8 @@ namespace
 					Reordered.Add(MakeShared<FJsonValueObject>(O));
 				}
 			}
-			CompareExportedProperties(Pair.Value.Widget, SB->Widget, Pair.Key, PkgA, PkgB, PropertyChanged);
-			CompareExportedProperties(Pair.Value.Widget->Slot, SB->Widget->Slot, Pair.Key, PkgA, PkgB, SlotChanged);
+			CompareExportedProperties(Pair.Value.Widget, SB->Widget, Pair.Key, PkgA, PkgB, AssetNameA, AssetNameB, PropertyChanged);
+			CompareExportedProperties(Pair.Value.Widget->Slot, SB->Widget->Slot, Pair.Key, PkgA, PkgB, AssetNameA, AssetNameB, SlotChanged);
 		}
 		const int32 TreeChanges = Added.Num() + Removed.Num() + Retyped.Num() + Reparented.Num()
 			+ Reordered.Num() + PropertyChanged.Num() + SlotChanged.Num();
