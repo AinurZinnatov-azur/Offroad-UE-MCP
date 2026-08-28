@@ -7,6 +7,7 @@
 #include "EdGraph/EdGraphPin.h"
 #include "Engine/SimpleConstructionScript.h"
 #include "Engine/SCS_Node.h"
+#include "UObject/UnrealType.h"
 
 // ── Structural extraction helpers ────────────────────────────────────────────
 namespace
@@ -90,6 +91,64 @@ namespace
 		Out.Reserve(In.Num());
 		for (const FString& S : In) Out.Add(MakeShared<FJsonValueString>(S));
 		return Out;
+	}
+
+	/** Longest exported value we echo back; full values of big containers
+	 *  would dwarf the rest of the delta. */
+	constexpr int32 MaxExportedValueLength = 400;
+
+	/** Changed CDO defaults between the two generated classes. Object
+	 *  reference values embed their own package path, so both sides are
+	 *  normalized to "<pkg>" before comparing - otherwise every subobject
+	 *  pointer differs by construction when the assets live at different
+	 *  paths (proved on real assets: component refs were the only "diff"). */
+	void CollectCdoDefaultsDiff(UBlueprint* A, UBlueprint* B, TSharedPtr<FJsonObject> Result, int32& ChangeCount)
+	{
+		UClass* ClassA = A->GeneratedClass;
+		UClass* ClassB = B->GeneratedClass;
+		if (!ClassA || !ClassB)
+		{
+			return;
+		}
+		UObject* CdoA = ClassA->GetDefaultObject();
+		UObject* CdoB = ClassB->GetDefaultObject();
+		const FString PkgA = A->GetOutermost()->GetName();
+		const FString PkgB = B->GetOutermost()->GetName();
+		TArray<TSharedPtr<FJsonValue>> Changed;
+		for (TFieldIterator<FProperty> It(ClassA); It; ++It)
+		{
+			FProperty* PropA = *It;
+			if (PropA->HasAnyPropertyFlags(CPF_Transient | CPF_DuplicateTransient | CPF_Deprecated))
+			{
+				continue;
+			}
+			FProperty* PropB = ClassB->FindPropertyByName(PropA->GetFName());
+			if (!PropB || PropB->GetClass() != PropA->GetClass())
+			{
+				continue; // presence and type changes are the variables diff's concern
+			}
+			FString ValA, ValB;
+			PropA->ExportText_InContainer(0, ValA, CdoA, CdoA, CdoA, PPF_None);
+			PropB->ExportText_InContainer(0, ValB, CdoB, CdoB, CdoB, PPF_None);
+			ValA.ReplaceInline(*PkgA, TEXT("<pkg>"));
+			ValB.ReplaceInline(*PkgB, TEXT("<pkg>"));
+			if (ValA == ValB)
+			{
+				continue;
+			}
+			TSharedPtr<FJsonObject> C = MakeShared<FJsonObject>();
+			C->SetStringField(TEXT("name"), PropA->GetName());
+			C->SetStringField(TEXT("from"), ValA.Left(MaxExportedValueLength));
+			C->SetStringField(TEXT("to"), ValB.Left(MaxExportedValueLength));
+			Changed.Add(MakeShared<FJsonValueObject>(C));
+		}
+		if (Changed.Num())
+		{
+			TSharedPtr<FJsonObject> Cdo = MakeShared<FJsonObject>();
+			Cdo->SetArrayField(TEXT("changed"), Changed);
+			Result->SetObjectField(TEXT("cdoDefaults"), Cdo);
+			ChangeCount += Changed.Num();
+		}
 	}
 }
 
@@ -242,6 +301,9 @@ TSharedPtr<FJsonValue> FDiffHandlers::DiffBlueprint(const TSharedPtr<FJsonObject
 			ChangeCount += Added.Num() + Removed.Num() + Changed.Num();
 		}
 	}
+
+	// ── CDO defaults: inherited property values the variables diff cannot see ──
+	CollectCdoDefaultsDiff(A, B, Result, ChangeCount);
 
 	// ── Graphs: node + connection deltas keyed on stable NodeGuid ───────────
 	const TMap<FString, UEdGraph*> GA = CollectGraphs(A);
