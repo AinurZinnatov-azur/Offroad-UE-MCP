@@ -174,6 +174,17 @@ TSharedPtr<FJsonValue> FWidgetHandlers::CaptureWidget(const TSharedPtr<FJsonObje
 		return MCPError(TEXT("Could not duplicate the widget tree for rendering"));
 	}
 
+	/*
+	 * Mark the duplicate as design time, as the UMG designer marks its preview
+	 * (FWidgetBlueprintEditor::GetCurrentDesignerFlags). Without it every UserWidget
+	 * nested in the tree runs its runtime NativeConstruct on TakeWidget
+	 * (UUserWidget::OnWidgetRebuilt) inside a transient package with no world and
+	 * no game instance, and a widget that reads its game instance there takes the
+	 * editor down. Panels hand the flag to their children, UUserWidget::Initialize
+	 * to the widgets it instances.
+	 */
+	Scope.Tree->RootWidget->SetDesignerFlags(EWidgetDesignFlags::Designing);
+
 	TSharedRef<SWidget> SlateWidget = Scope.Tree->RootWidget->TakeWidget();
 	Scope.Slate = SlateWidget;
 	SlateWidget->SlatePrepass(DpiScale);
