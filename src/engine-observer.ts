@@ -73,10 +73,50 @@ export interface EditorProcess {
 
 const HEADLESS_FLAGS = ["-server", "-game", "-nullrhi", "-unattended", "-run=", "-buildmachine"];
 
+/**
+ * Split a command line the way a shell does: a quoted run is one token, spaces
+ * separate the rest. Quotes are dropped, so a path with spaces survives intact.
+ */
+function splitCommandLine(commandLine: string): string[] {
+  const tokens: string[] = [];
+  let token = "";
+  let quoted = false;
+  let started = false;
+  for (const ch of commandLine) {
+    if (ch === '"') {
+      quoted = !quoted;
+      started = true;
+    } else if (!quoted && /\s/.test(ch)) {
+      if (started) {
+        tokens.push(token);
+        token = "";
+        started = false;
+      }
+    } else {
+      token += ch;
+      started = true;
+    }
+  }
+  if (started) tokens.push(token);
+  return tokens;
+}
+
+/**
+ * The .uproject a process was launched with.
+ *
+ * The executable path is not the project path, and when the engine lives on
+ * another drive the two are far apart on the same command line. Matching the
+ * first drive-letter path in the string returned the editor binary with the
+ * project glued to the end of it, which no project ever owns, so lifecycle
+ * actions could not find the editor they were asked to stop. A quoted argument
+ * is whatever sits inside the quotes; an unquoted one is the token that ends in
+ * `.uproject`.
+ */
 function extractProjectPath(commandLine: string): string | null {
-  const match = commandLine.match(/"?([A-Za-z]:[\\/][^"]*?\.uproject|\/[^"\s]*?\.uproject)"?/);
-  if (!match) return null;
-  return path.resolve(match[1]);
+  for (const token of splitCommandLine(commandLine)) {
+    if (token.endsWith(".uproject")) return path.resolve(token);
+  }
+  return null;
 }
 
 function classify(pid: number, commandLine: string, responding: boolean, windowTitle: string | null): EditorProcess {
