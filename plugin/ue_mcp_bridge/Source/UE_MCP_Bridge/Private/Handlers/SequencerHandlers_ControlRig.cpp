@@ -746,7 +746,7 @@ TSharedPtr<FJsonValue> FSequencerHandlers::ListControlRigControls(const TSharedP
 	TArray<TSharedPtr<FJsonValue>> Page;
 	for (int32 Index = Offset; Index < End; ++Index)
 	{
-		Page.Add(Entries[Index]);
+		Page.Add(MakeShared<FJsonValueObject>(Entries[Index]));
 	}
 	Result->SetArrayField(TEXT("controls"), Page);
 	Result->SetStringField(TEXT("sequencePath"), SequencePath);
@@ -867,12 +867,13 @@ TSharedPtr<FJsonValue> FSequencerHandlers::SetControlRigKeys(const TSharedPtr<FJ
 	FScopedTransaction Transaction(NSLOCTEXT("UEMCPBridge", "SequencerSetControlRigKeys", "Sequencer: set Control Rig keys"));
 
 	const FName ControlFName(*ControlName);
-	TArray<TSharedRef<FJsonObject>> ResponseKeys;
+	TArray<TSharedPtr<FJsonValue>> ResponseKeys;
 	ResponseKeys.Reserve(Writes.Num());
 	for (const FControlRigKeyWrite& Write : Writes)
 	{
 		WriteControlRigKey(Sequence, Rig, ControlFName, Write, ControlType, bWorldSpace);
-		ResponseKeys.Add(ReadControlRigKey(Sequence, Rig, ControlFName, ControlType, Write.Frame, bWorldSpace));
+		ResponseKeys.Add(MakeShared<FJsonValueObject>(
+			ReadControlRigKey(Sequence, Rig, ControlFName, ControlType, Write.Frame, bWorldSpace)));
 	}
 
 	// The response carries the values read back after the write, not the params

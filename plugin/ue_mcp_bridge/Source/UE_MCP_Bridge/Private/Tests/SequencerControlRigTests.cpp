@@ -133,6 +133,14 @@ bool FSequencerControlRigTrackTest::RunTest(const FString& Parameters)
 	// Round 1: add the FK Control Rig track. The binding is created on demand,
 	// the rig is bound to the cube's skeletal mesh component, and the response
 	// reports the controls the rig really has.
+	//
+	// The sequence is not open in Sequencer, so the engine logs an error while
+	// looking for its editor (ControlRigSequencerEditorLibrary.cpp:200). The
+	// track is still created, every UI call is guarded, so expect that error
+	// rather than letting the expected log fail the test.
+	AddExpectedError(
+		TEXT("Can not open Sequencer for the LevelSequence"),
+		EAutomationExpectedErrorFlags::Contains, /*Occurrences*/ 0);
 	const TSharedPtr<FJsonObject> First = RunControlRigHandler(
 		Registry, TEXT("add_control_rig_track"),
 		MakeControlRigAddRequest(Sequence->GetPathName(), TEXT("UEMCP_CRCube")));
@@ -304,7 +312,12 @@ bool FSequencerControlRigKeysTest::RunTest(const FString& Parameters)
 	FSequencerHandlers::RegisterHandlers(Registry);
 
 	// An FK Control Rig track on the cube (the task 2 setup). Keying needs the
-	// track to exist so the engine setter has somewhere to put the key.
+	// track to exist so the engine setter has somewhere to put the key. The
+	// sequence is not open in Sequencer here either, so the engine logs the
+	// same "Can not open Sequencer" error while the track is added.
+	AddExpectedError(
+		TEXT("Can not open Sequencer for the LevelSequence"),
+		EAutomationExpectedErrorFlags::Contains, /*Occurrences*/ 0);
 	const TSharedPtr<FJsonObject> Added = RunControlRigHandler(
 		Registry, TEXT("add_control_rig_track"), MakeControlRigAddRequest(SequencePath, ActorLabel));
 	TestTrue(TEXT("add_control_rig_track returns an object"), Added.IsValid());
@@ -368,8 +381,8 @@ bool FSequencerControlRigKeysTest::RunTest(const FString& Parameters)
 	// carries the state after the write, not the params).
 	{
 		TArray<TSharedPtr<FJsonValue>> Keys;
-		Keys.Add(MakeControlRigTransformKey(0.0, 0.0));
-		Keys.Add(MakeControlRigTransformKey(30.0, 50.0));
+		Keys.Add(MakeShared<FJsonValueObject>(MakeControlRigTransformKey(0.0, 0.0)));
+		Keys.Add(MakeShared<FJsonValueObject>(MakeControlRigTransformKey(30.0, 50.0)));
 		const TSharedPtr<FJsonObject> Response = RunControlRigHandler(
 			Registry, TEXT("set_control_rig_keys"), MakeControlRigKeysRequest(SequencePath, ActorLabel, ControlName, Keys));
 		TestTrue(TEXT("set_control_rig_keys returns an object"), Response.IsValid());
@@ -426,7 +439,7 @@ bool FSequencerControlRigKeysTest::RunTest(const FString& Parameters)
 	// hint to the message; the test only checks the failure).
 	{
 		TArray<TSharedPtr<FJsonValue>> Keys;
-		Keys.Add(MakeControlRigTransformKey(0.0, 0.0));
+		Keys.Add(MakeShared<FJsonValueObject>(MakeControlRigTransformKey(0.0, 0.0)));
 		const TSharedPtr<FJsonObject> Response = RunControlRigHandler(
 			Registry, TEXT("set_control_rig_keys"), MakeControlRigKeysRequest(SequencePath, ActorLabel, TEXT("nope"), Keys));
 		TestTrue(TEXT("unknown control returns an object"), Response.IsValid());
