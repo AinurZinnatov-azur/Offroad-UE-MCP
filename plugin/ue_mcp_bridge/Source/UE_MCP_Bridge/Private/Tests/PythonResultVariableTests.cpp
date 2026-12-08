@@ -96,6 +96,9 @@ bool FEditorPythonResultVariableTest::RunTest(const FString& Parameters)
 	AddExpectedError(TEXT("Traceback"), EAutomationExpectedErrorFlags::Contains, /*Occurrences*/ 0);
 	AddExpectedError(TEXT("File \""), EAutomationExpectedErrorFlags::Contains, /*Occurrences*/ 0);
 	AddExpectedError(TEXT("RuntimeError: boom"), EAutomationExpectedErrorFlags::Contains, /*Occurrences*/ 0);
+	// The traceback echoes the source line that raised as well. AddExpectedError
+	// defaults to IsRegex, so the opening paren is escaped.
+	AddExpectedError(TEXT("raise RuntimeError\\("), EAutomationExpectedErrorFlags::Contains, /*Occurrences*/ 0);
 	const TSharedPtr<FJsonObject> PartialResponse = RunPythonFile(PartialPath, TEXT("result"));
 	TestTrue(TEXT("a raising script still returns an object"), PartialResponse.IsValid());
 	if (PartialResponse.IsValid())
