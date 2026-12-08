@@ -13,6 +13,8 @@ public class UE_MCP_Bridge : ModuleRules
 	// Private/Handlers/WidgetHandlers_Capture.cpp: same reason.
 	// Private/Tests/PythonResultVariableTests.cpp: same reason.
 	// Private/Tests/MaterialUseConstantTests.cpp: same reason.
+	// Private/Handlers/SequencerHandlers_Bindings.cpp and
+	// Private/Tests/SequencerBindingTests.cpp: same reason.
 	public UE_MCP_Bridge(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = ModuleRules.PCHUsageMode.UseExplicitOrSharedPCHs;
@@ -34,6 +36,7 @@ public class UE_MCP_Bridge : ModuleRules
 			{
 				"AIModule",
 				"MessageLog",
+				"AnimationBlueprintLibrary",
 				"AnimGraph",
 				"AssetRegistry",
 				"AssetTools",
@@ -43,6 +46,9 @@ public class UE_MCP_Bridge : ModuleRules
 				"BSPUtils",
 				"ClothingSystemRuntimeCommon",
 				"ContentBrowser",
+				"ControlRig",
+				"ControlRigDeveloper",
+				"ControlRigEditor",
 				"DataValidation",
 				"EditorScriptingUtilities",
 				"EditorStyle",
@@ -70,6 +76,8 @@ public class UE_MCP_Bridge : ModuleRules
 				"PropertyEditor",
 				"PythonScriptPlugin",
 				"Sequencer",
+				"SequencerScripting",
+				"SequencerScriptingEditor",
 				"Settings",
 				"Slate",
 				"SourceControl",
@@ -85,6 +93,8 @@ public class UE_MCP_Bridge : ModuleRules
 				"UE_MCP_BridgeStatus",
 				"RenderCore",
 				"RHI",
+				"RigVM",
+				"RigVMDeveloper",
 				"UMG",
 				"UMGEditor",
 				"UnrealEd",

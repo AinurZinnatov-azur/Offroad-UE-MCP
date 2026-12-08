@@ -33,6 +33,14 @@
 			"Enabled": true
 		},
 		{
+			"Name": "ControlRig",
+			"Enabled": true
+		},
+		{
+			"Name": "SequencerScripting",
+			"Enabled": true
+		},
+		{
 			"Name": "DataValidation",
 			"Enabled": true
 		},

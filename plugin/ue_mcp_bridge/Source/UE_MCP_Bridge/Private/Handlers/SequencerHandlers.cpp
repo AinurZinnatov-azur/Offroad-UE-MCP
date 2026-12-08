@@ -21,6 +21,8 @@
 #include "Sections/MovieScene3DAttachSection.h"
 #include "Sections/MovieScene3DTransformSection.h"
 #include "Sections/MovieSceneCameraCutSection.h"
+#include "Sections/MovieSceneSkeletalAnimationSection.h"
+#include "Animation/AnimSequenceBase.h"
 #include "Channels/MovieSceneDoubleChannel.h"
 #include "Channels/MovieSceneFloatChannel.h"
 #include "Channels/MovieSceneChannelProxy.h"
@@ -40,6 +42,7 @@
 void FSequencerHandlers::RegisterHandlers(FMCPHandlerRegistry& Registry)
 {
 	Registry.RegisterHandler(TEXT("create_level_sequence"), &CreateLevelSequence);
+	Registry.RegisterHandler(TEXT("add_sequence_binding"), &AddSequenceBinding);
 	Registry.RegisterHandler(TEXT("get_sequence_info"), &ReadSequenceInfo);
 	Registry.RegisterHandler(TEXT("add_sequence_track"), &AddTrack);
 	Registry.RegisterHandler(TEXT("play_sequence"), &SequenceControl);
@@ -594,7 +597,8 @@ TSharedPtr<FJsonValue> FSequencerHandlers::SetPlaybackRange(const TSharedPtr<FJs
 // needed), set its start/end in seconds, and for a CameraCut track bind it to
 // a camera actor. Returns the section index and its channel names. (#548)
 // Params: sequencePath, trackType, actorLabel? (binding scope), startSeconds?,
-// endSeconds?, cameraActorLabel? (CameraCut).
+// endSeconds?, cameraActorLabel? (CameraCut), animationPath? (SkeletalAnimation:
+// the animation the section plays; reported back read from the section).
 TSharedPtr<FJsonValue> FSequencerHandlers::AddSection(const TSharedPtr<FJsonObject>& Params)
 {
 	FString Path, Err;
@@ -637,6 +641,24 @@ TSharedPtr<FJsonValue> FSequencerHandlers::AddSection(const TSharedPtr<FJsonObje
 		if (!ResolveActorBinding(Sequence, MovieScene, CameraActorLabel, CamGuid, Err)) return MCPError(Err);
 	}
 
+	// Resolve the animation up front for the same reason: animationPath only
+	// makes sense on a SkeletalAnimation section, and a bad path must fail
+	// before an orphan section exists.
+	const FString AnimationPath = OptionalString(Params, TEXT("animationPath"));
+	UAnimSequenceBase* Animation = nullptr;
+	if (!AnimationPath.IsEmpty())
+	{
+		if (!TrackClass->IsChildOf(UMovieSceneSkeletalAnimationTrack::StaticClass()))
+		{
+			return MCPError(FString::Printf(TEXT("animationPath requires trackType SkeletalAnimation, got '%s'"), *TrackType));
+		}
+		Animation = LoadAssetByPath<UAnimSequenceBase>(AnimationPath);
+		if (!Animation)
+		{
+			return MCPError(FString::Printf(TEXT("Animation not found: %s"), *AnimationPath));
+		}
+	}
+
 	UMovieSceneSection* Section = Track->CreateNewSection();
 	if (!Section) return MCPError(TEXT("Failed to create section"));
 	Track->AddSection(*Section);
@@ -658,6 +680,15 @@ TSharedPtr<FJsonValue> FSequencerHandlers::AddSection(const TSharedPtr<FJsonObje
 		if (UMovieSceneCameraCutSection* CutSection = Cast<UMovieSceneCameraCutSection>(Section))
 		{
 			CutSection->SetCameraGuid(CamGuid);
+		}
+	}
+
+	// SkeletalAnimation: the animation resolved above plays in the section.
+	if (Animation)
+	{
+		if (UMovieSceneSkeletalAnimationSection* AnimSection = Cast<UMovieSceneSkeletalAnimationSection>(Section))
+		{
+			AnimSection->Params.Animation = Animation;
 		}
 	}
 
@@ -684,6 +715,14 @@ TSharedPtr<FJsonValue> FSequencerHandlers::AddSection(const TSharedPtr<FJsonObje
 	if (!ActorLabel.IsEmpty()) Result->SetStringField(TEXT("bindingGuid"), BindingGuid.ToString());
 	Result->SetNumberField(TEXT("sectionIndex"), SectionIndex);
 	Result->SetArrayField(TEXT("channels"), ChannelNames);
+	// The animation path as read back from the section, not the parameter echo.
+	if (const UMovieSceneSkeletalAnimationSection* AnimSection = Cast<UMovieSceneSkeletalAnimationSection>(Section))
+	{
+		if (AnimSection->Params.Animation)
+		{
+			Result->SetStringField(TEXT("animationPath"), AnimSection->Params.Animation->GetPathName());
+		}
+	}
 	return MCPResult(Result);
 }
 
