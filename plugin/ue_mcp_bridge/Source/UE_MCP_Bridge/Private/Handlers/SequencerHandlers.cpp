@@ -52,6 +52,9 @@ void FSequencerHandlers::RegisterHandlers(FMCPHandlerRegistry& Registry)
 	Registry.RegisterHandler(TEXT("add_control_rig_track"), &AddControlRigTrack);
 	Registry.RegisterHandler(TEXT("list_control_rig_controls"), &ListControlRigControls);
 	Registry.RegisterHandler(TEXT("set_control_rig_keys"), &SetControlRigKeys);
+	// The compact sequence dump (phase 2, task 5); the implementation lives in
+	// SequencerHandlers_Dump.cpp.
+	Registry.RegisterHandler(TEXT("dump_sequence"), &DumpSequence);
 }
 
 // ─── #548 sequencer authoring helpers ────────────────────────────────
