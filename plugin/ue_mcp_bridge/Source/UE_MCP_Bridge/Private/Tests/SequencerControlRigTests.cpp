@@ -410,7 +410,19 @@ bool FSequencerControlRigKeysTest::RunTest(const FString& Parameters)
 		{
 			bool bSuccess = false;
 			Response->TryGetBoolField(TEXT("success"), bSuccess);
-			TestTrue(TEXT("set_control_rig_keys succeeds"), bSuccess);
+			// On failure, carry the handler's error text in the test message so the
+			// next run shows the cause without re-running by hand.
+			FString Detail;
+			if (!bSuccess)
+			{
+				FString ErrorText;
+				Response->TryGetStringField(TEXT("error"), ErrorText);
+				if (!ErrorText.IsEmpty())
+				{
+					Detail = FString::Printf(TEXT(" (%s)"), *ErrorText);
+				}
+			}
+			TestTrue(FString::Printf(TEXT("set_control_rig_keys succeeds%s"), *Detail), bSuccess);
 
 			const TArray<TSharedPtr<FJsonValue>>* ResponseKeys = nullptr;
 			TestTrue(TEXT("response carries a keys array"), Response->TryGetArrayField(TEXT("keys"), ResponseKeys));

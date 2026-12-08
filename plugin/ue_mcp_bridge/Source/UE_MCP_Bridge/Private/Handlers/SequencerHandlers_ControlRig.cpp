@@ -330,8 +330,9 @@ namespace
 	// Write one key straight into the Control Rig section's channel for the
 	// control - the section's own curve storage, the curves RecreateWithThis-
 	// ControlRig creates for the rig's controls. Add*ParameterKey adds the
-	// curve when the section has none for the control yet and rebuilds the
-	// channel proxy, which is what the Evaluate*Parameter reads go through.
+	// curve when the section has none for the control yet and resets the cached
+	// channel proxy; Evaluate*Parameter reads back through the section's control
+	// channel map, which is rebuilt lazily from those curves.
 	// Tick-resolution frames.
 	void WriteControlRigKey(
 		UMovieSceneControlRigParameterSection* Section, FName ControlName,
@@ -808,11 +809,11 @@ TSharedPtr<FJsonValue> FSequencerHandlers::ListControlRigControls(const TSharedP
 // Keys go straight into the actor's UMovieSceneControlRigParameterSection:
 // Add*ParameterKey writes the section's own curve storage (the curves
 // RecreateWithThisControlRig creates for the rig's controls, or one added on
-// demand) and Evaluate*Parameter reads the same curves back through the
-// channel proxy. Neither needs a Sequencer editor or the engine's
-// SetLocalControlRig*/GetLocalControlRig* library, which only turn into keys
-// while the sequence is open. The control is keyed in its local space; there
-// is no world-space option.
+// demand) and Evaluate*Parameter reads those curves back through the section's
+// control channel map, which it rebuilds lazily from them. Neither needs a
+// Sequencer editor or the engine's SetLocalControlRig*/GetLocalControlRig*
+// library, which only turn into keys while the sequence is open. The control
+// is keyed in its local space; there is no world-space option.
 // Params: sequencePath, actorLabel, controlName, keys ([{frame, value}]);
 // frame is a display-rate frame number, converted to the section's tick
 // resolution for the write and back for the response.
@@ -922,14 +923,27 @@ TSharedPtr<FJsonValue> FSequencerHandlers::SetControlRigKeys(const TSharedPtr<FJ
 	Section->Modify();
 
 	const FName ControlFName(*ControlName);
+
+	// Write every key into the section first.
+	for (const FControlRigKeyWrite& Write : Writes)
+	{
+		const FFrameTime TickTime = FFrameRate::TransformTime(FFrameTime(Write.Frame), DisplayRate, TickResolution);
+		const FFrameNumber TickFrame = TickTime.RoundToFrame();
+		WriteControlRigKey(Section, ControlFName, Write, ControlType, TickFrame);
+	}
+
+	// Rebuild the channel proxy and control channel map here: the Control Rig
+	// section refills the map lazily and Evaluate*Parameter reads that map before
+	// the proxy, so the reads below would otherwise miss the curves just written.
+	Section->GetChannelProxy();
+
+	// Then read the keyed values back, now that the channel map is current.
 	TArray<TSharedPtr<FJsonValue>> ResponseKeys;
 	ResponseKeys.Reserve(Writes.Num());
 	for (const FControlRigKeyWrite& Write : Writes)
 	{
 		const FFrameTime TickTime = FFrameRate::TransformTime(FFrameTime(Write.Frame), DisplayRate, TickResolution);
 		const FFrameNumber TickFrame = TickTime.RoundToFrame();
-		WriteControlRigKey(Section, ControlFName, Write, ControlType, TickFrame);
-
 		const FFrameNumber ResponseFrame =
 			FFrameRate::TransformTime(FFrameTime(TickFrame), TickResolution, DisplayRate).RoundToFrame();
 		TSharedPtr<FJsonObject> KeyObject =
