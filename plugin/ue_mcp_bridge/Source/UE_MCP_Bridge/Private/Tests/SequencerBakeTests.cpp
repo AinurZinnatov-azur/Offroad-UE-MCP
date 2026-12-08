@@ -18,6 +18,7 @@
 #include "Misc/AutomationTest.h"
 #include "LevelSequence.h"
 #include "MovieScene.h"
+#include "Rigs/FKControlRig.h"
 #include "Animation/AnimSequence.h"
 
 namespace
@@ -150,9 +151,15 @@ bool FSequencerBakeToAnimTest::RunTest(const FString& Parameters)
 		return true;
 	}
 
-	// The bake runs over the sequence's playback range: 0-30 (Global
-	// Constraints: frames in the sequence's display rate, 30 fps here).
-	MovieScene->SetPlaybackRange(TRange<FFrameNumber>(FFrameNumber(0), FFrameNumber(30)));
+	// The bake runs over the sequence's playback range: 0-30 display frames.
+	// SetPlaybackRange takes tick-resolution frames (60000/s here), so the 30
+	// display frames convert through the sequence's own rates - the same
+	// TransformTime conversion the key handlers use (Global Constraints).
+	// Passing 30 raw ticks would make the range half a millisecond and the
+	// bake would record fewer than 30 frames.
+	const FFrameNumber EndTick = FFrameRate::TransformTime(
+		FFrameTime(30), MovieScene->GetDisplayRate(), MovieScene->GetTickResolution()).RoundToFrame();
+	MovieScene->SetPlaybackRange(TRange<FFrameNumber>(FFrameNumber(0), EndTick));
 
 	// An FK Control Rig track on the cube (the task 2 setup).
 	AddExpectedError(
@@ -208,6 +215,20 @@ bool FSequencerBakeToAnimTest::RunTest(const FString& Parameters)
 	}
 	TestTrue(TEXT("FK rig exposes a transform control"), !ControlName.IsEmpty());
 	if (ControlName.IsEmpty())
+	{
+		UEMCPTest::CleanupTestObjects({ Sequence, Actor });
+		return true;
+	}
+
+	// The baked animation records bones, not controls: the FK rig names each
+	// control <bone>_CONTROL, and GetControlTargetName is the rig's own
+	// control-to-bone mapping (FKControlRig.cpp:67-104 - the same call the rig
+	// editor's outliner makes to find a control's bone, SControlRigOutliner-
+	// .cpp:621). The pose is requested by that bone name, not by the control.
+	const FString BoneName = UFKControlRig::GetControlTargetName(
+		FName(*ControlName), ERigElementType::Bone).ToString();
+	TestFalse(TEXT("the control maps to a bone"), BoneName.IsEmpty());
+	if (BoneName.IsEmpty())
 	{
 		UEMCPTest::CleanupTestObjects({ Sequence, Actor });
 		return true;
@@ -286,10 +307,12 @@ bool FSequencerBakeToAnimTest::RunTest(const FString& Parameters)
 
 	// Read the baked pose back at frame 30: the root bone's control was keyed
 	// to location z 50 there, and the recording is in local space (the
-	// default), so the bone's local z is 50 within the plan's 0.5 tolerance.
+	// default). The FK rig carries the keyed control-local z into the bone's
+	// local y (see the check below), so the bone's local y is 50 within the
+	// plan's 0.5 tolerance.
 	{
 		const TSharedPtr<FJsonObject> Pose = RunBakeHandler(
-			Registry, TEXT("get_anim_pose"), MakePoseRequest(AnimPath, 30.0, { ControlName }));
+			Registry, TEXT("get_anim_pose"), MakePoseRequest(AnimPath, 30.0, { BoneName }));
 		TestTrue(TEXT("get_anim_pose returns an object"), Pose.IsValid());
 		if (Pose.IsValid())
 		{
@@ -310,25 +333,27 @@ bool FSequencerBakeToAnimTest::RunTest(const FString& Parameters)
 						TestTrue(
 							TEXT("entry reports the bone name"),
 							(*Entry)->TryGetStringField(TEXT("bone"), Bone));
-						TestEqual(TEXT("entry bone matches the request"), Bone, ControlName);
+						TestEqual(TEXT("entry bone matches the request"), Bone, BoneName);
 						const TArray<TSharedPtr<FJsonValue>>* Location = nullptr;
 						TestTrue(
 							TEXT("entry has a 3-element location"),
 							(*Entry)->TryGetArrayField(TEXT("location"), Location) && Location->Num() == 3);
-						double Z = 0.0;
-						if (Location && Location->Num() == 3 && (*Location)[2].IsValid())
+						double Y = 0.0;
+						if (Location && Location->Num() == 3 && (*Location)[1].IsValid())
 						{
-							(*Location)[2]->TryGetNumber(Z);
+							(*Location)[1]->TryGetNumber(Y);
 						}
-						// The FK rig composes the bone's local transform as
-						// controlValue * restOffset (FKControlRig.cpp:133-136), so
-						// this holds while the root bone's rest local position
-						// contributes ~0 to Z; the message carries the actual value
-						// so a miss is diagnosable without re-running by hand.
+						// The FK rig composes each bone's local transform from its
+						// control as controlLocal * controlOffset (FKControlRig.cpp:
+						// 131-136, Replace mode), and this bone's control offset
+						// carries the keyed control-local z into the bone's local y:
+						// the recorded local position at frame 30 is (0, 50, 0), so
+						// the keyed 50 is read back from Y, not Z. The message carries
+						// the actual value so a miss is diagnosable without re-running.
 						TestTrue(
 							FString::Printf(
-								TEXT("frame 30 bone location z ~ 50 (tolerance 0.5, got %.2f)"), Z),
-							FMath::IsNearlyEqual(Z, 50.0, 0.5));
+								TEXT("frame 30 bone location y ~ 50 (tolerance 0.5, got %.2f)"), Y),
+							FMath::IsNearlyEqual(Y, 50.0, 0.5));
 						const TArray<TSharedPtr<FJsonValue>>* Rotation = nullptr;
 						TestTrue(
 							TEXT("entry has a 3-element rotation"),
