@@ -66,8 +66,10 @@ private:
 	// A scripted connect does not clear it the way the material editor does
 	// when it links a root pin, and the compiler then emits the constant even
 	// though an expression is connected. Callers that wire an output call this
-	// right after connecting. Adapted from Monolith's ClearUseConstant (MIT).
-	static void ClearPropertyUseConstant(
+	// right after connecting. Returns true when the flag was set and got
+	// cleared here, so an idempotent reconnect can tell a stale constant from
+	// a clean one. Adapted from Monolith's ClearUseConstant (MIT).
+	static bool ClearPropertyUseConstant(
 		class UMaterialEditorOnlyData* EditorOnlyData,
 		EMaterialProperty Property);
 

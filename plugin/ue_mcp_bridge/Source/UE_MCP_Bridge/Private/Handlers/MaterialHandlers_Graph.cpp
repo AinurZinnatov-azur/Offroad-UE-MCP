@@ -344,13 +344,20 @@ TSharedPtr<FJsonValue> FMaterialHandlers::ConnectToMaterialProperty(const TShare
 	// Idempotency
 	if (PropertyInput->Expression == Expression && PropertyInput->OutputIndex == OutputIndex)
 	{
-		auto Existed = MCPSuccess();
-		MCPSetExisted(Existed);
-		Existed->SetStringField(TEXT("materialPath"), Material->GetPathName());
-		Existed->SetStringField(TEXT("expressionName"), ExpressionName);
-		Existed->SetStringField(TEXT("property"), PropertyName);
-		Existed->SetNumberField(TEXT("outputIndex"), OutputIndex);
-		return MCPResult(Existed);
+		// A stale UseConstant=1 left by an older connect is exactly the broken
+		// state this handler repairs, so the clear doubles as the check: only an
+		// output that is already wired AND clean answers "existed". A repaired
+		// one falls through to the normal update path below.
+		if (!ClearPropertyUseConstant(EditorOnlyData, MatProperty))
+		{
+			auto Existed = MCPSuccess();
+			MCPSetExisted(Existed);
+			Existed->SetStringField(TEXT("materialPath"), Material->GetPathName());
+			Existed->SetStringField(TEXT("expressionName"), ExpressionName);
+			Existed->SetStringField(TEXT("property"), PropertyName);
+			Existed->SetNumberField(TEXT("outputIndex"), OutputIndex);
+			return MCPResult(Existed);
+		}
 	}
 
 	PropertyInput->Connect(OutputIndex, Expression);

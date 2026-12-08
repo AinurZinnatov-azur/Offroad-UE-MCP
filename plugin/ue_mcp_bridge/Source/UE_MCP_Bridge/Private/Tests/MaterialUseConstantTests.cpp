@@ -107,6 +107,14 @@ bool FMaterialConnectToPropertyClearsUseConstantTest::RunTest(const FString& Par
 		return nullptr;
 	};
 
+	// True when the response carries the given boolean flag as true.
+	// GetBoolField would assert on a missing field, so go through TryGetBoolField.
+	auto HasFlag = [](const TSharedPtr<FJsonObject>& Obj, const TCHAR* Field)
+	{
+		bool bValue = false;
+		return Obj->TryGetBoolField(Field, bValue) && bValue;
+	};
+
 	// Round 1: the first connect wires the expression and clears the flag.
 	{
 		const TSharedPtr<FJsonObject> Result = RunConnect();
@@ -144,6 +152,36 @@ bool FMaterialConnectToPropertyClearsUseConstantTest::RunTest(const FString& Par
 		}
 		TestTrue(TEXT("round 2 re-wires the WPO input to the expression"), EOD->WorldPositionOffset.Expression == Expr);
 		TestEqual(TEXT("round 2 reconnect clears UseConstant"), static_cast<int32>(EOD->WorldPositionOffset.UseConstant), 0);
+	}
+
+	// Round 3: the output is still wired to the expression but carries a stale
+	// UseConstant=1, the state an older connect left behind. Reconnecting must
+	// repair it through the normal update path instead of answering "existed".
+	EOD->WorldPositionOffset.UseConstant = 1;
+
+	{
+		const TSharedPtr<FJsonObject> Result = RunConnect();
+		TestTrue(TEXT("round 3 reconnect response"), Result.IsValid());
+		if (Result.IsValid())
+		{
+			TestTrue(TEXT("round 3 reconnect succeeds"), Result->GetBoolField(TEXT("success")));
+			TestFalse(TEXT("round 3 stale repair is not marked existed"), HasFlag(Result, TEXT("existed")));
+			TestTrue(TEXT("round 3 stale repair is marked updated"), HasFlag(Result, TEXT("updated")));
+		}
+		TestTrue(TEXT("round 3 keeps the WPO input wired to the expression"), EOD->WorldPositionOffset.Expression == Expr);
+		TestEqual(TEXT("round 3 stale reconnect clears UseConstant"), static_cast<int32>(EOD->WorldPositionOffset.UseConstant), 0);
+	}
+
+	// Round 4: the same call again with a clean flag answers "existed".
+	{
+		const TSharedPtr<FJsonObject> Result = RunConnect();
+		TestTrue(TEXT("round 4 reconnect response"), Result.IsValid());
+		if (Result.IsValid())
+		{
+			TestTrue(TEXT("round 4 reconnect succeeds"), Result->GetBoolField(TEXT("success")));
+			TestTrue(TEXT("round 4 clean reconnect is marked existed"), HasFlag(Result, TEXT("existed")));
+		}
+		TestEqual(TEXT("round 4 clean reconnect keeps UseConstant cleared"), static_cast<int32>(EOD->WorldPositionOffset.UseConstant), 0);
 	}
 
 	MarkTestMaterialPackageGarbage(Material);

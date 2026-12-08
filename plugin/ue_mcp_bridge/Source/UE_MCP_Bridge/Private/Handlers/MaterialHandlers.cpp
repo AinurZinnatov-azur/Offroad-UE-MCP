@@ -350,43 +350,54 @@ FExpressionInput* FMaterialHandlers::GetMaterialPropertyInput(
 // connected. The material editor clears the flag in
 // UMaterialGraphNode_Root::UpdateInputUseConstant when it links a root pin;
 // scripted connects do not. This mirrors the editor's per-property switch for
-// the "connected" case.
-void FMaterialHandlers::ClearPropertyUseConstant(
+// the "connected" case. Returns true when the flag was set and cleared here.
+bool FMaterialHandlers::ClearPropertyUseConstant(
 	UMaterialEditorOnlyData* EditorOnlyData,
 	EMaterialProperty Property)
 {
 	if (!EditorOnlyData)
 	{
-		return;
+		return false;
 	}
+
+	// The inputs have different FMaterialInput<T> element types, so the clear
+	// goes through this generic lambda: zero the flag and report whether it was
+	// set (a stale 1 is exactly the broken state an older connect leaves behind).
+	auto ClearFlag = [](auto& Input)
+	{
+		const bool bWasSet = Input.UseConstant != 0;
+		Input.UseConstant = 0;
+		return bWasSet;
+	};
+
 	switch (Property)
 	{
-	case MP_EmissiveColor:       EditorOnlyData->EmissiveColor.UseConstant = 0; break;
-	case MP_Opacity:             EditorOnlyData->Opacity.UseConstant = 0; break;
-	case MP_OpacityMask:         EditorOnlyData->OpacityMask.UseConstant = 0; break;
-	case MP_BaseColor:           EditorOnlyData->BaseColor.UseConstant = 0; break;
-	case MP_Metallic:            EditorOnlyData->Metallic.UseConstant = 0; break;
-	case MP_Specular:            EditorOnlyData->Specular.UseConstant = 0; break;
-	case MP_Roughness:           EditorOnlyData->Roughness.UseConstant = 0; break;
-	case MP_Anisotropy:          EditorOnlyData->Anisotropy.UseConstant = 0; break;
-	case MP_Normal:              EditorOnlyData->Normal.UseConstant = 0; break;
-	case MP_Tangent:             EditorOnlyData->Tangent.UseConstant = 0; break;
-	case MP_WorldPositionOffset: EditorOnlyData->WorldPositionOffset.UseConstant = 0; break;
-	case MP_Displacement:        EditorOnlyData->Displacement.UseConstant = 0; break;
-	case MP_SubsurfaceColor:     EditorOnlyData->SubsurfaceColor.UseConstant = 0; break;
-	case MP_CustomData0:         EditorOnlyData->ClearCoat.UseConstant = 0; break;
-	case MP_CustomData1:         EditorOnlyData->ClearCoatRoughness.UseConstant = 0; break;
-	case MP_AmbientOcclusion:    EditorOnlyData->AmbientOcclusion.UseConstant = 0; break;
-	case MP_Refraction:          EditorOnlyData->Refraction.UseConstant = 0; break;
-	case MP_PixelDepthOffset:    EditorOnlyData->PixelDepthOffset.UseConstant = 0; break;
-	case MP_SurfaceThickness:    EditorOnlyData->SurfaceThickness.UseConstant = 0; break;
+	case MP_EmissiveColor:       return ClearFlag(EditorOnlyData->EmissiveColor);
+	case MP_Opacity:             return ClearFlag(EditorOnlyData->Opacity);
+	case MP_OpacityMask:         return ClearFlag(EditorOnlyData->OpacityMask);
+	case MP_BaseColor:           return ClearFlag(EditorOnlyData->BaseColor);
+	case MP_Metallic:            return ClearFlag(EditorOnlyData->Metallic);
+	case MP_Specular:            return ClearFlag(EditorOnlyData->Specular);
+	case MP_Roughness:           return ClearFlag(EditorOnlyData->Roughness);
+	case MP_Anisotropy:          return ClearFlag(EditorOnlyData->Anisotropy);
+	case MP_Normal:              return ClearFlag(EditorOnlyData->Normal);
+	case MP_Tangent:             return ClearFlag(EditorOnlyData->Tangent);
+	case MP_WorldPositionOffset: return ClearFlag(EditorOnlyData->WorldPositionOffset);
+	case MP_Displacement:        return ClearFlag(EditorOnlyData->Displacement);
+	case MP_SubsurfaceColor:     return ClearFlag(EditorOnlyData->SubsurfaceColor);
+	case MP_CustomData0:         return ClearFlag(EditorOnlyData->ClearCoat);
+	case MP_CustomData1:         return ClearFlag(EditorOnlyData->ClearCoatRoughness);
+	case MP_AmbientOcclusion:    return ClearFlag(EditorOnlyData->AmbientOcclusion);
+	case MP_Refraction:          return ClearFlag(EditorOnlyData->Refraction);
+	case MP_PixelDepthOffset:    return ClearFlag(EditorOnlyData->PixelDepthOffset);
+	case MP_SurfaceThickness:    return ClearFlag(EditorOnlyData->SurfaceThickness);
 	default:
 		if (Property >= MP_CustomizedUVs0 && Property <= MP_CustomizedUVs7)
 		{
-			EditorOnlyData->CustomizedUVs[Property - MP_CustomizedUVs0].UseConstant = 0;
+			return ClearFlag(EditorOnlyData->CustomizedUVs[Property - MP_CustomizedUVs0]);
 		}
 		// MP_ShadingModel / MP_FrontMaterial / MP_MaterialAttributes carry no constant.
-		break;
+		return false;
 	}
 }
 
