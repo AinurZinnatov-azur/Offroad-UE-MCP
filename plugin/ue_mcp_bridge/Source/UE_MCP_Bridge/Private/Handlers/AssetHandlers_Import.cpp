@@ -151,6 +151,154 @@ namespace
 		}
 		return nullptr;
 	}
+
+	// --- Vertex color import option ---------------------------------------
+	// FBX/OBJ carry the option on the import data
+	// (UFbxStaticMeshImportData / UFbxSkeletalMeshImportData::VertexColorImportOption).
+	// Interchange keeps it on each pipeline's CommonMeshesProperties subobject;
+	// neither InterchangeEngine nor InterchangePipelines is a dependency of this
+	// module, so that branch reaches the values through reflection:
+	// UInterchangeAssetImportData::GetPipelines is a UFUNCTION and
+	// CommonMeshesProperties / VertexColorImportOption are UPROPERTYs.
+	// EInterchangeVertexColorImportOption shares the FBX enum's values
+	// (Replace=0, Ignore=1, Override=2), so the byte property maps 1:1.
+
+	bool ParseVertexColorImportOption(const FString& Raw, EVertexColorImportOption::Type& OutOption)
+	{
+		const FString Value = Raw.ToLower();
+		if (Value == TEXT("replace")) { OutOption = EVertexColorImportOption::Replace; return true; }
+		if (Value == TEXT("ignore")) { OutOption = EVertexColorImportOption::Ignore; return true; }
+		if (Value == TEXT("override")) { OutOption = EVertexColorImportOption::Override; return true; }
+		return false;
+	}
+
+	FString VertexColorImportOptionName(EVertexColorImportOption::Type Option)
+	{
+		if (Option == EVertexColorImportOption::Replace) { return TEXT("replace"); }
+		if (Option == EVertexColorImportOption::Ignore) { return TEXT("ignore"); }
+		if (Option == EVertexColorImportOption::Override) { return TEXT("override"); }
+		return FString();
+	}
+
+	// UStruct::FindPropertyByName only searches the class's own properties;
+	// walk the super chain so a subclassed pipeline still resolves.
+	FProperty* FindPropertyInSuperChain(UClass* Class, FName Name)
+	{
+		for (UClass* Current = Class; Current; Current = Current->GetSuperClass())
+		{
+			if (FProperty* Found = Current->FindPropertyByName(Name)) { return Found; }
+		}
+		return nullptr;
+	}
+
+	// UInterchangeAssetImportData::GetPipelines through its UFUNCTION, without
+	// linking InterchangeEngine. The return array lives in ParamBuf (raw bytes,
+	// invisible to GC), so the object pointers are copied out into a TArray
+	// before returning. GetPipelines is a plain getter on a non-actor UObject,
+	// so a bare ProcessEvent is enough (no CallInEditor gating needed).
+	TArray<UObject*> GetInterchangePipelines(UObject* AssetImportData)
+	{
+		TArray<UObject*> Pipelines;
+		if (!AssetImportData) { return Pipelines; }
+		UFunction* GetPipelinesFn = AssetImportData->FindFunction(TEXT("GetPipelines"));
+		if (!GetPipelinesFn) { return Pipelines; }
+
+		TArray<uint8> ParamBuf;
+		ParamBuf.SetNumZeroed(GetPipelinesFn->ParmsSize);
+		for (TFieldIterator<FProperty> It(GetPipelinesFn); It && (It->PropertyFlags & CPF_Parm); ++It)
+		{
+			It->InitializeValue_InContainer(ParamBuf.GetData());
+		}
+
+		AssetImportData->ProcessEvent(GetPipelinesFn, ParamBuf.GetData());
+
+		for (TFieldIterator<FProperty> It(GetPipelinesFn); It && (It->PropertyFlags & CPF_Parm); ++It)
+		{
+			FProperty* P = *It;
+			if (!(P->PropertyFlags & CPF_ReturnParm)) { continue; }
+			FArrayProperty* ArrProp = CastField<FArrayProperty>(P);
+			if (!ArrProp) { continue; }
+			FScriptArrayHelper Helper(ArrProp, ArrProp->ContainerPtrToValuePtr<void>(ParamBuf.GetData()));
+			for (int32 Index = 0; Index < Helper.Num(); ++Index)
+			{
+				UObject* Pipeline = *reinterpret_cast<UObject**>(Helper.GetRawPtr(Index));
+				if (Pipeline) { Pipelines.Add(Pipeline); }
+			}
+		}
+
+		for (TFieldIterator<FProperty> It(GetPipelinesFn); It && (It->PropertyFlags & CPF_Parm); ++It)
+		{
+			It->DestroyValue_InContainer(ParamBuf.GetData());
+		}
+		return Pipelines;
+	}
+
+	UObject* GetInterchangeCommonMeshesProperties(UObject* Pipeline)
+	{
+		if (!Pipeline) { return nullptr; }
+		FObjectProperty* Prop = CastField<FObjectProperty>(FindPropertyInSuperChain(Pipeline->GetClass(), TEXT("CommonMeshesProperties")));
+		return Prop ? Prop->GetObjectPropertyValue_InContainer(Pipeline) : nullptr;
+	}
+
+	FByteProperty* FindInterchangeVertexColorProperty(UObject* CommonMeshes)
+	{
+		if (!CommonMeshes) { return nullptr; }
+		return CastField<FByteProperty>(FindPropertyInSuperChain(CommonMeshes->GetClass(), TEXT("VertexColorImportOption")));
+	}
+
+	// Set the option on every pipeline that has the CommonMeshesProperties
+	// subobject. Returns false when nothing matched (not Interchange data).
+	bool SetInterchangeVertexColorOption(UObject* AssetImportData, uint8 Value)
+	{
+		bool bAny = false;
+		for (UObject* Pipeline : GetInterchangePipelines(AssetImportData))
+		{
+			UObject* CommonMeshes = GetInterchangeCommonMeshesProperties(Pipeline);
+			FByteProperty* Prop = FindInterchangeVertexColorProperty(CommonMeshes);
+			if (!Prop) { continue; }
+			Prop->SetPropertyValue_InContainer(CommonMeshes, Value);
+			bAny = true;
+		}
+		return bAny;
+	}
+
+	FString GetInterchangeVertexColorOptionName(UObject* AssetImportData)
+	{
+		for (UObject* Pipeline : GetInterchangePipelines(AssetImportData))
+		{
+			UObject* CommonMeshes = GetInterchangeCommonMeshesProperties(Pipeline);
+			FByteProperty* Prop = FindInterchangeVertexColorProperty(CommonMeshes);
+			if (!Prop) { continue; }
+			switch (Prop->GetPropertyValue_InContainer(CommonMeshes))
+			{
+			case 0: return TEXT("replace");  // EInterchangeVertexColorImportOption::IVCIO_Replace
+			case 1: return TEXT("ignore");   // IVCIO_Ignore
+			case 2: return TEXT("override"); // IVCIO_Override
+			default: break;
+			}
+		}
+		return FString();
+	}
+
+	// The option an asset's AssetImportData carries after an import/reimport,
+	// for the response field. Empty when the asset has no readable option
+	// (non-mesh assets, or Interchange without the plugin loaded).
+	FString ReadVertexColorImportOption(UObject* Asset)
+	{
+		UAssetImportData* ImportData = nullptr;
+		if (UStaticMesh* SM = Cast<UStaticMesh>(Asset)) { ImportData = SM->GetAssetImportData(); }
+		else if (USkeletalMesh* SKM = Cast<USkeletalMesh>(Asset)) { ImportData = SKM->GetAssetImportData(); }
+		if (!ImportData) { return FString(); }
+		if (UFbxStaticMeshImportData* SMData = Cast<UFbxStaticMeshImportData>(ImportData))
+		{
+			return VertexColorImportOptionName(SMData->VertexColorImportOption);
+		}
+		if (UFbxSkeletalMeshImportData* SKData = Cast<UFbxSkeletalMeshImportData>(ImportData))
+		{
+			return VertexColorImportOptionName(SKData->VertexColorImportOption);
+		}
+		return GetInterchangeVertexColorOptionName(ImportData);
+	}
 }
 
 
@@ -181,6 +329,23 @@ TSharedPtr<FJsonValue> FAssetHandlers::ImportStaticMesh(const TSharedPtr<FJsonOb
 	const FString Ext = FPaths::GetExtension(FileName).ToLower();
 	const bool bIsObj = (Ext == TEXT("obj"));
 	const bool bIsGltf = (Ext == TEXT("glb") || Ext == TEXT("gltf"));
+
+	// Vertex color import option. Import defaults to Replace: in the Offroad
+	// projects vertex colors carry material data, and the FBX importer's own
+	// default (Ignore) silently drops them. glTF/GLB goes through Interchange,
+	// which does not read this option here - the response says so instead of
+	// pretending it applied.
+	EVertexColorImportOption::Type VertexColorOption = EVertexColorImportOption::Replace;
+	bool bVertexColorOptionPassed = false;
+	FString VertexColorOptionRaw;
+	if (Params->TryGetStringField(TEXT("vertexColorImportOption"), VertexColorOptionRaw))
+	{
+		bVertexColorOptionPassed = true;
+		if (!ParseVertexColorImportOption(VertexColorOptionRaw, VertexColorOption))
+		{
+			return MCPError(FString::Printf(TEXT("Invalid vertexColorImportOption '%s': use replace, ignore or override"), *VertexColorOptionRaw));
+		}
+	}
 
 	UFbxFactory* FbxFactory = nullptr;
 	if (!bIsGltf)
@@ -222,6 +387,9 @@ TSharedPtr<FJsonValue> FAssetHandlers::ImportStaticMesh(const TSharedPtr<FJsonOb
 		{
 			ImportUI->StaticMeshImportData->ImportUniformScale = (float)OptionalNumber(Params, TEXT("importUniformScale"), 1.0);
 		}
+		// StaticMeshImportData is a CreateDefaultSubobject of UFbxImportUI
+		// (FbxFactory.cpp), so it is never null here.
+		ImportUI->StaticMeshImportData->VertexColorImportOption = VertexColorOption;
 
 		FbxFactory->ImportUI = ImportUI;
 	}
@@ -277,6 +445,25 @@ TSharedPtr<FJsonValue> FAssetHandlers::ImportStaticMesh(const TSharedPtr<FJsonOb
 		Result->SetStringField(TEXT("error"), TEXT("Import task completed but no assets were produced"));
 	}
 
+	// Report the option read back from the imported asset's AssetImportData,
+	// not an echo of the parameter. Omitted when the asset carries none.
+	for (UObject* ImportedObj : Task->GetObjects())
+	{
+		if (UStaticMesh* Mesh = Cast<UStaticMesh>(ImportedObj))
+		{
+			const FString OptionName = ReadVertexColorImportOption(Mesh);
+			if (!OptionName.IsEmpty())
+			{
+				Result->SetStringField(TEXT("vertexColorImportOption"), OptionName);
+			}
+			break;
+		}
+	}
+	if (bIsGltf && bVertexColorOptionPassed)
+	{
+		Result->SetStringField(TEXT("warning"), TEXT("vertexColorImportOption applies to FBX/OBJ only"));
+	}
+
 	// Rollback only when a single asset was produced (paired inverse: delete_asset).
 	if (ImportedPaths.Num() == 1)
 	{
@@ -304,6 +491,17 @@ TSharedPtr<FJsonValue> FAssetHandlers::ImportSkeletalMesh(const TSharedPtr<FJson
 	if (!FPaths::FileExists(FileName))
 	{
 		return MCPError(FString::Printf(TEXT("File not found: %s"), *FileName));
+	}
+
+	// Vertex color import option; import defaults to Replace (see ImportStaticMesh).
+	EVertexColorImportOption::Type VertexColorOption = EVertexColorImportOption::Replace;
+	FString VertexColorOptionRaw;
+	if (Params->TryGetStringField(TEXT("vertexColorImportOption"), VertexColorOptionRaw))
+	{
+		if (!ParseVertexColorImportOption(VertexColorOptionRaw, VertexColorOption))
+		{
+			return MCPError(FString::Printf(TEXT("Invalid vertexColorImportOption '%s': use replace, ignore or override"), *VertexColorOptionRaw));
+		}
 	}
 
 	UFbxFactory* FbxFactory = NewObject<UFbxFactory>();
@@ -358,6 +556,7 @@ TSharedPtr<FJsonValue> FAssetHandlers::ImportSkeletalMesh(const TSharedPtr<FJson
 		// cm-authored FBX untouched. Pass 100 for metre FBX.
 		const double UniformScale = OptionalNumber(Params, TEXT("importUniformScale"), 1.0);
 		ImportUI->SkeletalMeshImportData->ImportUniformScale = (float)UniformScale;
+		ImportUI->SkeletalMeshImportData->VertexColorImportOption = VertexColorOption;
 	}
 
 	FbxFactory->ImportUI = ImportUI;
@@ -430,6 +629,13 @@ TSharedPtr<FJsonValue> FAssetHandlers::ImportSkeletalMesh(const TSharedPtr<FJson
 			if (USkeleton* Sk = SkelMesh->GetSkeleton())
 			{
 				Result->SetStringField(TEXT("skeleton"), Sk->GetPathName());
+			}
+			// Read back from the asset's AssetImportData, not an echo of the
+			// parameter; omitted when the asset carries no readable option.
+			const FString OptionName = ReadVertexColorImportOption(SkelMesh);
+			if (!OptionName.IsEmpty())
+			{
+				Result->SetStringField(TEXT("vertexColorImportOption"), OptionName);
 			}
 			break;
 		}
@@ -2497,6 +2703,28 @@ TSharedPtr<FJsonValue> FAssetHandlers::ReimportAsset(const TSharedPtr<FJsonObjec
 		return MCPError(FString::Printf(TEXT("Asset not found: %s"), *AssetPath));
 	}
 
+	// Resolve the asset's import data once: the optional filePath override
+	// updates it, and vertexColorImportOption is stored on it (FBX) or on its
+	// pipelines (Interchange).
+	UAssetImportData* ImportData = nullptr;
+	if (UStaticMesh* SM = Cast<UStaticMesh>(Asset))
+	{
+		ImportData = SM->GetAssetImportData();
+	}
+	else if (USkeletalMesh* SKM = Cast<USkeletalMesh>(Asset))
+	{
+		ImportData = SKM->GetAssetImportData();
+	}
+	else
+	{
+		// Generic: try finding AssetImportData property via reflection
+		FObjectProperty* Prop = CastField<FObjectProperty>(Asset->GetClass()->FindPropertyByName(TEXT("AssetImportData")));
+		if (Prop)
+		{
+			ImportData = Cast<UAssetImportData>(Prop->GetObjectPropertyValue_InContainer(Asset));
+		}
+	}
+
 	// Optionally override the source file path
 	FString NewSourcePath;
 	if (Params->TryGetStringField(TEXT("filePath"), NewSourcePath) || Params->TryGetStringField(TEXT("filename"), NewSourcePath))
@@ -2507,28 +2735,38 @@ TSharedPtr<FJsonValue> FAssetHandlers::ReimportAsset(const TSharedPtr<FJsonObjec
 		}
 
 		// Update the stored source file path on the asset import data
-		UAssetImportData* ImportData = nullptr;
-		if (UStaticMesh* SM = Cast<UStaticMesh>(Asset))
-		{
-			ImportData = SM->GetAssetImportData();
-		}
-		else if (USkeletalMesh* SKM = Cast<USkeletalMesh>(Asset))
-		{
-			ImportData = SKM->GetAssetImportData();
-		}
-		else
-		{
-			// Generic: try finding AssetImportData property via reflection
-			FObjectProperty* Prop = CastField<FObjectProperty>(Asset->GetClass()->FindPropertyByName(TEXT("AssetImportData")));
-			if (Prop)
-			{
-				ImportData = Cast<UAssetImportData>(Prop->GetObjectPropertyValue_InContainer(Asset));
-			}
-		}
-
 		if (ImportData)
 		{
 			ImportData->Update(NewSourcePath);
+		}
+	}
+
+	// Vertex color import option. No default here (unlike import): without
+	// the parameter the asset keeps whatever its import data already stores.
+	// Set before Reimport so the factory reads the new value; the reimport
+	// marks the package dirty, so no save is needed.
+	FString VertexColorOptionRaw;
+	if (Params->TryGetStringField(TEXT("vertexColorImportOption"), VertexColorOptionRaw))
+	{
+		EVertexColorImportOption::Type VertexColorOption;
+		if (!ParseVertexColorImportOption(VertexColorOptionRaw, VertexColorOption))
+		{
+			return MCPError(FString::Printf(TEXT("Invalid vertexColorImportOption '%s': use replace, ignore or override"), *VertexColorOptionRaw));
+		}
+		if (UFbxStaticMeshImportData* SMData = Cast<UFbxStaticMeshImportData>(ImportData))
+		{
+			SMData->VertexColorImportOption = VertexColorOption;
+		}
+		else if (UFbxSkeletalMeshImportData* SKData = Cast<UFbxSkeletalMeshImportData>(ImportData))
+		{
+			SKData->VertexColorImportOption = VertexColorOption;
+		}
+		else if (ImportData)
+		{
+			// Interchange (glTF/GLB): the option lives on each pipeline's
+			// CommonMeshesProperties; reached through reflection because the
+			// Interchange modules are not dependencies of this plugin.
+			SetInterchangeVertexColorOption(ImportData, static_cast<uint8>(VertexColorOption));
 		}
 	}
 
@@ -2543,6 +2781,13 @@ TSharedPtr<FJsonValue> FAssetHandlers::ReimportAsset(const TSharedPtr<FJsonObjec
 	if (!bSuccess)
 	{
 		Result->SetStringField(TEXT("error"), TEXT("Reimport failed -- check that the asset has a valid source file"));
+	}
+	// Report the option the asset's import data carries after the reimport,
+	// not an echo of the parameter. Omitted for assets that carry none.
+	const FString OptionName = ReadVertexColorImportOption(Asset);
+	if (!OptionName.IsEmpty())
+	{
+		Result->SetStringField(TEXT("vertexColorImportOption"), OptionName);
 	}
 	// No rollback: destructive/external - reimport pulls fresh from source file.
 
