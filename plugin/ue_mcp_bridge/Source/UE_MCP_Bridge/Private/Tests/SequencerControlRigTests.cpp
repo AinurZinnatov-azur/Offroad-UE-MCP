@@ -17,12 +17,11 @@
 #include "Tests/SequencerTestFixture.h"
 #include "Misc/AutomationTest.h"
 #include "LevelSequence.h"
-#include "LevelSequenceEditorBlueprintLibrary.h"
 #include "MovieScene.h"
 #include "MovieSceneTrack.h"
 #include "ControlRig.h"
-#include "ControlRigSequencerEditorLibrary.h"
 #include "Sequencer/MovieSceneControlRigParameterTrack.h"
+#include "Sequencer/MovieSceneControlRigParameterSection.h"
 
 namespace
 {
@@ -88,17 +87,38 @@ namespace
 		return Request;
 	}
 
-	// Close the sequence set_control_rig_keys opened in Sequencer (only when it
-	// is still the current one) so the open editor does not outlive the
-	// garbage-marked package, then drop the test objects.
-	void CleanupControlRigKeysTest(ULevelSequence* Sequence, AActor* Actor)
+	// The first section of the actor's binding's Control Rig track - the same
+	// section set_control_rig_keys keys into. No Sequencer editor involved.
+	UMovieSceneControlRigParameterSection* FindTestControlRigSection(
+		ULevelSequence* Sequence, const FString& ActorLabel)
 	{
-		if (Sequence && ULevelSequenceEditorBlueprintLibrary::GetCurrentLevelSequence() == Sequence)
+		FString Error;
+		const FGuid BindingGuid = FSequencerHandlers::ResolveBinding(
+			Sequence, ActorLabel, FString(), /*bCreate*/ false, Error);
+		if (!BindingGuid.IsValid())
 		{
-			Sequence->GetOutermost()->SetDirtyFlag(false);
-			ULevelSequenceEditorBlueprintLibrary::CloseLevelSequence();
+			return nullptr;
 		}
-		UEMCPTest::CleanupTestObjects({ Sequence, Actor });
+		UMovieScene* MovieScene = Sequence->GetMovieScene();
+		if (!MovieScene)
+		{
+			return nullptr;
+		}
+		for (UMovieSceneTrack* Track : MovieScene->FindTracks(
+			UMovieSceneControlRigParameterTrack::StaticClass(), BindingGuid))
+		{
+			auto* RigTrack = Cast<UMovieSceneControlRigParameterTrack>(Track);
+			if (!RigTrack)
+			{
+				continue;
+			}
+			const TArray<UMovieSceneSection*>& Sections = RigTrack->GetAllSections();
+			if (Sections.Num() > 0)
+			{
+				return Cast<UMovieSceneControlRigParameterSection>(Sections[0]);
+			}
+		}
+		return nullptr;
 	}
 }
 
@@ -302,7 +322,7 @@ bool FSequencerControlRigKeysTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("test skeletal cube spawned"), Actor);
 	if (!Sequence || !Actor)
 	{
-		CleanupControlRigKeysTest(Sequence, Actor);
+		UEMCPTest::CleanupTestObjects({ Sequence, Actor });
 		return true;
 	}
 	const FString SequencePath = Sequence->GetPathName();
@@ -312,9 +332,9 @@ bool FSequencerControlRigKeysTest::RunTest(const FString& Parameters)
 	FSequencerHandlers::RegisterHandlers(Registry);
 
 	// An FK Control Rig track on the cube (the task 2 setup). Keying needs the
-	// track to exist so the engine setter has somewhere to put the key. The
-	// sequence is not open in Sequencer here either, so the engine logs the
-	// same "Can not open Sequencer" error while the track is added.
+	// track to exist so the section has somewhere to put the key. The sequence
+	// is not open in Sequencer here either, so the engine logs the same "Can
+	// not open Sequencer" error while the track is added.
 	AddExpectedError(
 		TEXT("Can not open Sequencer for the LevelSequence"),
 		EAutomationExpectedErrorFlags::Contains, /*Occurrences*/ 0);
@@ -323,7 +343,7 @@ bool FSequencerControlRigKeysTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("add_control_rig_track returns an object"), Added.IsValid());
 	if (!Added.IsValid())
 	{
-		CleanupControlRigKeysTest(Sequence, Actor);
+		UEMCPTest::CleanupTestObjects({ Sequence, Actor });
 		return true;
 	}
 	{
@@ -332,7 +352,7 @@ bool FSequencerControlRigKeysTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("add_control_rig_track succeeds"), bSuccess);
 		if (!bSuccess)
 		{
-			CleanupControlRigKeysTest(Sequence, Actor);
+			UEMCPTest::CleanupTestObjects({ Sequence, Actor });
 			return true;
 		}
 	}
@@ -371,14 +391,14 @@ bool FSequencerControlRigKeysTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("FK rig exposes a transform control"), !ControlName.IsEmpty());
 	if (ControlName.IsEmpty())
 	{
-		CleanupControlRigKeysTest(Sequence, Actor);
+		UEMCPTest::CleanupTestObjects({ Sequence, Actor });
 		return true;
 	}
 
 	// Key the control at frame 0 (location z 0) and frame 30 (location z 50).
-	// The response reads each value back through the engine getter, so frame 30
-	// must report z ~ 50 and frame 0 z ~ 0 (Global Constraints: the response
-	// carries the state after the write, not the params).
+	// The response reads each value back through the section's Evaluate, so
+	// frame 30 must report z ~ 50 and frame 0 z ~ 0 (Global Constraints: the
+	// response carries the state after the write, not the params).
 	{
 		TArray<TSharedPtr<FJsonValue>> Keys;
 		Keys.Add(MakeShared<FJsonValueObject>(MakeControlRigTransformKey(0.0, 0.0)));
@@ -470,44 +490,43 @@ bool FSequencerControlRigKeysTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	// Re-read frame 0 through the engine getter: the failed write above left the
-	// keyed value untouched (location z still ~ 0, not 1.0). The sequence is
-	// still open from the successful call; reopen it if anything changed.
+	// Re-read frame 0 through the section's Evaluate: the failed write above
+	// left the keyed value untouched (location z still ~ 0, not 1.0). Frame 0
+	// is frame 0 at any rate, so no display/tick conversion is needed here.
 	{
-		const TArray<FControlRigSequencerBindingProxy> Rigs =
-			UControlRigSequencerEditorLibrary::GetControlRigs(Sequence);
-		UControlRig* Rig = Rigs.Num() > 0 ? Rigs[0].ControlRig : nullptr;
-		TestTrue(TEXT("sequence carries the control rig"), Rig != nullptr);
-		if (Rig)
+		UMovieSceneControlRigParameterSection* Section = FindTestControlRigSection(Sequence, ActorLabel);
+		TestTrue(TEXT("the binding carries the control rig section"), Section != nullptr);
+		if (Section)
 		{
-			if (ULevelSequenceEditorBlueprintLibrary::GetCurrentLevelSequence() != Sequence)
-			{
-				ULevelSequenceEditorBlueprintLibrary::OpenLevelSequence(Sequence);
-			}
-			const FFrameNumber Frame(0);
+			const FFrameTime Frame0(FFrameNumber(0));
 			const FName ControlFName(*ControlName);
 			FVector Location = FVector::ZeroVector;
-			if (ControlType == TEXT("EulerTransform"))
+			bool bEvaluated = false;
+			if (ControlType == TEXT("EulerTransform") || ControlType == TEXT("Transform") || ControlType == TEXT("TransformNoScale"))
 			{
-				Location = UControlRigSequencerEditorLibrary::GetLocalControlRigEulerTransform(
-					Sequence, Rig, ControlFName, Frame, EMovieSceneTimeUnit::DisplayRate).Location;
+				const TOptional<FEulerTransform> Value = Section->EvaluateTransformParameter(Frame0, ControlFName);
+				bEvaluated = Value.IsSet();
+				if (bEvaluated)
+				{
+					Location = Value.GetValue().Location;
+				}
 			}
-			else if (ControlType == TEXT("Transform"))
+			else
 			{
-				Location = UControlRigSequencerEditorLibrary::GetLocalControlRigTransform(
-					Sequence, Rig, ControlFName, Frame, EMovieSceneTimeUnit::DisplayRate).GetLocation();
+				const TOptional<FVector> Value = Section->EvaluateVectorParameter(Frame0, ControlFName);
+				bEvaluated = Value.IsSet();
+				if (bEvaluated)
+				{
+					Location = Value.GetValue();
+				}
 			}
-			else if (ControlType == TEXT("TransformNoScale"))
-			{
-				Location = UControlRigSequencerEditorLibrary::GetLocalControlRigTransformNoScale(
-					Sequence, Rig, ControlFName, Frame, EMovieSceneTimeUnit::DisplayRate).Location;
-			}
+			TestTrue(TEXT("frame 0 evaluates from the section"), bEvaluated);
 			TestTrue(TEXT("frame 0 unchanged after the failed write (location z ~ 0)"),
 				FMath::IsNearlyZero(Location.Z, 0.01));
 		}
 	}
 
-	CleanupControlRigKeysTest(Sequence, Actor);
+	UEMCPTest::CleanupTestObjects({ Sequence, Actor });
 	return true;
 }
 
