@@ -153,6 +153,20 @@ describe("catalog discovery tool", () => {
   });
 });
 
+describe("full-mode unknown action message", () => {
+  it("suggests a close action name", async () => {
+    const tool = categoryTool("material", "Material editing.", {
+      connect_to_property: { description: "Connect", handler: async () => ({}) },
+      create_material: { description: "Create", handler: async () => ({}) },
+    }, undefined, {});
+    // The bare typo already matches /connect_to_property/ (the message echoes
+    // the input), so assert on the suggestion clause specifically.
+    await expect(
+      tool.handler(ctx, { action: "conect_to_property" } as never),
+    ).rejects.toThrow(/Did you mean: connect_to_property/);
+  });
+});
+
 describe("buildMicroGateway", () => {
   function microFixture(): ToolDef[] {
     return [
@@ -162,6 +176,16 @@ describe("buildMicroGateway", () => {
       }, undefined, {}),
       categoryTool("level", "Level actors.", {
         place_actor: bp("Place an actor", "place_actor"),
+      }, undefined, {}),
+      categoryTool("material", "Material editing.", {
+        connect_to_property: {
+          description: "Connect to a material property",
+          handler: async () => ({ success: true, assetPath: "/Game/M/M_X", extra: "noise" }),
+        },
+        create_material: {
+          description: "Create a material",
+          handler: async () => "plain string result",
+        },
       }, undefined, {}),
     ];
   }
@@ -186,8 +210,8 @@ describe("buildMicroGateway", () => {
     const out = (await gw.actions.list_categories.handler!(ctxB, { action: "list_categories" })) as {
       count: number; categories: Array<{ category: string; summary: string }>;
     };
-    expect(out.count).toBe(2);
-    expect(out.categories.map((c) => c.category)).toEqual(["blueprint", "level"]);
+    expect(out.count).toBe(3);
+    expect(out.categories.map((c) => c.category)).toEqual(["blueprint", "level", "material"]);
   });
 
   it("describe lists a category's actions and rejects unknown ones", async () => {
@@ -214,5 +238,48 @@ describe("buildMicroGateway", () => {
     const gw = buildMicroGateway(microFixture());
     await expect(invoke(gw, { category: "nope", method: "create" })).rejects.toThrow(/Unknown category/);
     await expect(invoke(gw, { category: "blueprint", method: "nope" })).rejects.toThrow(/Unknown action/);
+  });
+
+  it("call suggests a close action name on an unknown method", async () => {
+    const gw = buildMicroGateway(microFixture());
+    await expect(invoke(gw, { category: "material", method: "conect_to_property" })).rejects.toThrow(
+      /connect_to_property/,
+    );
+  });
+
+  it("call suggests a close category name on an unknown category", async () => {
+    const gw = buildMicroGateway(microFixture());
+    await expect(invoke(gw, { category: "materal", method: "create_material" })).rejects.toThrow(/material/);
+  });
+
+  it("call keeps only the requested fields when fields is given", async () => {
+    const gw = buildMicroGateway(microFixture());
+    const out = await invoke(gw, {
+      category: "material",
+      method: "connect_to_property",
+      fields: ["success", "assetPath"],
+    });
+    expect(out).toEqual({ success: true, assetPath: "/Game/M/M_X" });
+    expect(out).not.toHaveProperty("extra");
+  });
+
+  it("call ignores unknown field names and keeps nothing else", async () => {
+    const gw = buildMicroGateway(microFixture());
+    const out = await invoke(gw, {
+      category: "material",
+      method: "connect_to_property",
+      fields: ["success", "bogus"],
+    });
+    expect(out).toEqual({ success: true });
+  });
+
+  it("call ignores fields when the result is not an object", async () => {
+    const gw = buildMicroGateway(microFixture());
+    const out = await invoke(gw, {
+      category: "material",
+      method: "create_material",
+      fields: ["anything"],
+    });
+    expect(out).toBe("plain string result");
   });
 });

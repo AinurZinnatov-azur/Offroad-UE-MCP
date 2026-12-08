@@ -3,6 +3,7 @@ import type { IBridge } from "./bridge.js";
 import type { ProjectContext } from "./project.js";
 import type { EditorSession, SessionRegistry } from "./session.js";
 import { McpError, ErrorCode } from "./errors.js";
+import { didYouMeanClause } from "./suggest.js";
 
 /**
  * Elicit a deterministic, user-mediated form response via the MCP client.
@@ -345,8 +346,11 @@ export function categoryTool(
       if (!spec) {
         // Read the live keys, not the construction-time tuple: plugin
         // injection adds actions after the fact, and a stale list here sends
-        // an agent hunting for an action the tool actually has.
-        throw new McpError(ErrorCode.UNKNOWN_ACTION, `Unknown action '${action}'. Available: ${Object.keys(actions).join(", ")}`);
+        // an agent hunting for an action the tool actually has. The "Did you
+        // mean" clause leads for a mistyped name; the full list stays behind.
+        const available = Object.keys(actions);
+        const hint = didYouMeanClause(String(action), available);
+        throw new McpError(ErrorCode.UNKNOWN_ACTION, `Unknown action '${action}'.${hint} Available: ${available.join(", ")}`);
       }
       const normalized = options?.normalizeParams ? options.normalizeParams(params) : params;
       if (spec.handler) {

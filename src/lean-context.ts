@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { categoryTool, type ActionSpec, type ToolDef } from "./types.js";
 import { McpError, ErrorCode } from "./errors.js";
+import { didYouMeanClause } from "./suggest.js";
 
 /**
  * Lean context strategy.
@@ -217,6 +218,22 @@ export const MICRO_GATEWAY_TOOL = "tools";
 /** The gateway action that invokes something. `category` + `method` name it. */
 export const MICRO_GATEWAY_CALL = "call";
 
+/**
+ * Apply the `fields` filter of a gateway call: keep only the listed top-level
+ * keys of an object result. Unknown names are ignored; a non-object result
+ * passes through untouched (there are no keys to filter).
+ */
+function filterFields(result: unknown, fields: unknown): unknown {
+  if (!Array.isArray(fields) || result === null || typeof result !== "object") return result;
+  const out: Record<string, unknown> = {};
+  for (const key of fields) {
+    if (typeof key === "string" && key in (result as Record<string, unknown>)) {
+      out[key] = (result as Record<string, unknown>)[key];
+    }
+  }
+  return out;
+}
+
 export function buildMicroGateway(tools: ToolDef[]): ToolDef {
   const byName = new Map(tools.map((t) => [t.name, t] as const));
   const summaries = tools.map((t) => ({ category: t.name, summary: splitDescription(t.description).summary }));
@@ -246,25 +263,32 @@ export function buildMicroGateway(tools: ToolDef[]): ToolDef {
       },
     },
     call: {
-      description: "Invoke any action. Params: category, method (the action name), args (object of the action's params).",
+      description:
+        "Invoke any action. Params: category, method (the action name), args (object of the action's params), " +
+        "fields? (keep only these top-level result keys).",
       handler: async (ctx, p) => {
         const category = typeof p.category === "string" ? p.category : "";
         const method = typeof p.method === "string" ? p.method : "";
         const tool = byName.get(category);
         if (!tool) {
-          throw new McpError(ErrorCode.UNKNOWN_ACTION, `Unknown category "${category}". Use tools(action="list_categories").`);
+          const hint = didYouMeanClause(category, [...byName.keys()]);
+          throw new McpError(ErrorCode.UNKNOWN_ACTION, `Unknown category "${category}".${hint} Use tools(action="list_categories").`);
         }
         const spec = tool.actions[method];
         if (!spec) {
-          throw new McpError(ErrorCode.UNKNOWN_ACTION, `Unknown action "${method}" on ${category}. Use tools(action="describe", category="${category}").`);
+          const hint = didYouMeanClause(method, Object.keys(tool.actions));
+          throw new McpError(ErrorCode.UNKNOWN_ACTION, `Unknown action "${method}" on ${category}.${hint} Use tools(action="describe", category="${category}").`);
         }
         const args = p.args && typeof p.args === "object" ? (p.args as Record<string, unknown>) : {};
-        if (spec.handler) return spec.handler(ctx, args);
-        if (spec.bridge) {
-          const mapped = spec.mapParams ? spec.mapParams(args) : args;
-          return ctx.bridge.call(spec.bridge, mapped, spec.timeoutMs);
+        const result = spec.handler
+          ? await spec.handler(ctx, args)
+          : spec.bridge
+            ? await ctx.bridge.call(spec.bridge, spec.mapParams ? spec.mapParams(args) : args, spec.timeoutMs)
+            : null;
+        if (!spec.handler && !spec.bridge) {
+          throw new McpError(ErrorCode.NO_HANDLER, `Action ${category}.${method} has no handler.`);
         }
-        throw new McpError(ErrorCode.NO_HANDLER, `Action ${category}.${method} has no handler.`);
+        return filterFields(result, p.fields);
       },
     },
   };
@@ -278,6 +302,7 @@ export function buildMicroGateway(tools: ToolDef[]): ToolDef {
       category: z.string().optional().describe('Category name for describe/call, e.g. "blueprint"'),
       method: z.string().optional().describe('Action name for call, e.g. "create"'),
       args: z.record(z.unknown()).optional().describe("Params object passed to the called action"),
+      fields: z.array(z.string()).optional().describe("Keep only these top-level result keys in the call response"),
     },
   );
 }

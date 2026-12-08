@@ -82,6 +82,7 @@ const SESSION_INDEPENDENT: Record<string, string> = {
   "function-args.ts": "Pure argument coercion.",
   "errors.ts": "Shared error codes and the McpError shape.",
   "schemas.ts": "Shared schema declarations.",
+  "suggest.ts": "Pure name-similarity ranking over the candidates it is handed.",
   "types.ts": "Shared declarations. The session-aware helpers here take the session and hold nothing.",
   "task.ts": "The public task-authoring surface, which is types.",
   "tools.ts": "The pristine tool declaration plus the union the server advertises; per-session graphs are clones of it, built in session-surface.",
