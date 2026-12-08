@@ -49,6 +49,10 @@ private:
 	static TSharedPtr<FJsonValue> AddControlRigTrack(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> ListControlRigControls(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> SetControlRigKeys(const TSharedPtr<FJsonObject>& Params);
+	// Bake and read back a baked pose (phase 2, task 4).
+	// Defined in SequencerHandlers_Bake.cpp.
+	static TSharedPtr<FJsonValue> BakeSequenceToAnim(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> GetAnimPose(const TSharedPtr<FJsonObject>& Params);
 	// The compact sequence dump (phase 2, task 5). Defined in SequencerHandlers_Dump.cpp.
 	static TSharedPtr<FJsonValue> DumpSequence(const TSharedPtr<FJsonObject>& Params);
 };
