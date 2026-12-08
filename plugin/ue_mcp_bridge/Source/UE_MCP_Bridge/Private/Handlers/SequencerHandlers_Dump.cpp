@@ -64,7 +64,7 @@ namespace
 	}
 	TSharedPtr<FJsonValue> DumpChannelKeyValue(bool Value)
 	{
-		return MakeShared<FJsonValueBool>(Value);
+		return MakeShared<FJsonValueBoolean>(Value);
 	}
 	TSharedPtr<FJsonValue> DumpChannelKeyValue(int32 Value)
 	{
