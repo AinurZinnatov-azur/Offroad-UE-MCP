@@ -49,6 +49,8 @@ void FSequencerHandlers::RegisterHandlers(FMCPHandlerRegistry& Registry)
 	Registry.RegisterHandler(TEXT("set_sequence_playback_range"), &SetPlaybackRange);
 	Registry.RegisterHandler(TEXT("add_sequence_section"), &AddSection);
 	Registry.RegisterHandler(TEXT("set_sequence_keyframes"), &SetKeyframes);
+	Registry.RegisterHandler(TEXT("add_control_rig_track"), &AddControlRigTrack);
+	Registry.RegisterHandler(TEXT("list_control_rig_controls"), &ListControlRigControls);
 }
 
 // ─── #548 sequencer authoring helpers ────────────────────────────────

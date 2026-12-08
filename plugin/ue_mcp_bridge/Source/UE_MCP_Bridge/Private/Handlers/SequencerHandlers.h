@@ -5,6 +5,7 @@
 #include "Dom/JsonObject.h"
 
 class ULevelSequence;
+class UControlRig;
 
 class FSequencerHandlers
 {
@@ -25,6 +26,16 @@ public:
 		bool bCreate,
 		FString& OutError);
 
+	/** The Control Rig of an actor's binding in the sequence, resolved the way
+	 *  the Control Rig editor resolves them (GetControlRigs). An empty
+	 *  ActorLabel returns the sequence's first rig; a miss is an error in
+	 *  OutError and a nullptr result. Shared with the bake actions (phase 2,
+	 *  task 3+ of the Monolith port plan). */
+	static UControlRig* FindSequenceControlRig(
+		ULevelSequence* Sequence,
+		const FString& ActorLabel,
+		FString& OutError);
+
 private:
 	// Handler implementations
 	static TSharedPtr<FJsonValue> CreateLevelSequence(const TSharedPtr<FJsonObject>& Params);
@@ -35,4 +46,6 @@ private:
 	static TSharedPtr<FJsonValue> SetPlaybackRange(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> AddSection(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> SetKeyframes(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> AddControlRigTrack(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> ListControlRigControls(const TSharedPtr<FJsonObject>& Params);
 };
