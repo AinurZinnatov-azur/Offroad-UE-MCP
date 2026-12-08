@@ -344,10 +344,15 @@ TSharedPtr<FJsonValue> FEditorHandlers::ExecutePython(const TSharedPtr<FJsonObje
 	// duplicating it across log_output/output. When the caller names a
 	// resultVariable, evaluate it in the Public (__main__) scope the script just
 	// ran in and surface it as `result`, leaving print()/log as diagnostics only.
+	//
+	// The lookup runs whatever the script did. A script that raises halfway
+	// through has usually already bound the names the caller asked for, and the
+	// partial value is exactly what tells them how far it got - discarding it
+	// because the run ended in an exception loses the diagnostic, not the noise.
 	FString ResultText = PythonCommand.CommandResult;
 	const FString ResultVariable = OptionalString(Params, TEXT("resultVariable"));
 	bool bResultVariableResolved = false;
-	if (bSuccess && !ResultVariable.IsEmpty())
+	if (!ResultVariable.IsEmpty())
 	{
 		FPythonCommandEx EvalCommand;
 		EvalCommand.Command = ResultVariable;
@@ -366,6 +371,13 @@ TSharedPtr<FJsonValue> FEditorHandlers::ExecutePython(const TSharedPtr<FJsonObje
 	if (!ResultVariable.IsEmpty())
 	{
 		Result->SetBoolField(TEXT("resultVariableResolved"), bResultVariableResolved);
+	}
+	// CommandResult carries the interpreter's traceback on a failed run, which is
+	// the only place that text reaches the caller once `result` has been taken by
+	// the variable's value.
+	if (!bSuccess && !PythonCommand.CommandResult.IsEmpty())
+	{
+		Result->SetStringField(TEXT("error"), PythonCommand.CommandResult);
 	}
 
 	TArray<TSharedPtr<FJsonValue>> LogArray;
@@ -434,10 +446,13 @@ TSharedPtr<FJsonValue> FEditorHandlers::RunPythonFile(const TSharedPtr<FJsonObje
 
 	// #732: same first-class result channel as execute_python. The file runs in
 	// the Public (__main__) scope, so a named resultVariable can be read back.
+	// As there, the lookup runs even when the script raised: a file that fails
+	// partway has usually bound the names the caller asked for, and the partial
+	// value is what says how far it got.
 	FString ResultText = PythonCommand.CommandResult;
 	const FString ResultVariable = OptionalString(Params, TEXT("resultVariable"));
 	bool bResultVariableResolved = false;
-	if (bSuccess && !ResultVariable.IsEmpty())
+	if (!ResultVariable.IsEmpty())
 	{
 		FPythonCommandEx EvalCommand;
 		EvalCommand.Command = ResultVariable;
@@ -457,6 +472,12 @@ TSharedPtr<FJsonValue> FEditorHandlers::RunPythonFile(const TSharedPtr<FJsonObje
 	if (!ResultVariable.IsEmpty())
 	{
 		Result->SetBoolField(TEXT("resultVariableResolved"), bResultVariableResolved);
+	}
+	// The traceback is the only diagnostic a raised script leaves behind, and
+	// `result` may already hold the partial variable instead.
+	if (!bSuccess && !PythonCommand.CommandResult.IsEmpty())
+	{
+		Result->SetStringField(TEXT("error"), PythonCommand.CommandResult);
 	}
 
 	TArray<TSharedPtr<FJsonValue>> LogArray;
