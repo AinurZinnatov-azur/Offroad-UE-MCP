@@ -86,6 +86,16 @@ bool FEditorPythonResultVariableTest::RunTest(const FString& Parameters)
 	const FString PartialPath = WriteScratchScript(
 		TEXT("Partial"),
 		TEXT("result = 'partial'\nraise RuntimeError('boom')\n"));
+	// The plugin logs every line of a captured traceback at Error verbosity
+	// (PyUtil::LogPythonError), and the automation framework fails a test on
+	// any unexpected error log, so each line these scripts provoke is
+	// registered before the run. Occurrences 0 means "one or more, no upper
+	// limit": the exact line count varies with the traceback, but every
+	// pattern is narrow enough to only match lines this test causes. The
+	// registrations live for the whole test and also cover round 2.
+	AddExpectedError(TEXT("Traceback"), EAutomationExpectedErrorFlags::Contains, /*Occurrences*/ 0);
+	AddExpectedError(TEXT("File \""), EAutomationExpectedErrorFlags::Contains, /*Occurrences*/ 0);
+	AddExpectedError(TEXT("RuntimeError: boom"), EAutomationExpectedErrorFlags::Contains, /*Occurrences*/ 0);
 	const TSharedPtr<FJsonObject> PartialResponse = RunPythonFile(PartialPath, TEXT("result"));
 	TestTrue(TEXT("a raising script still returns an object"), PartialResponse.IsValid());
 	if (PartialResponse.IsValid())
@@ -113,6 +123,10 @@ bool FEditorPythonResultVariableTest::RunTest(const FString& Parameters)
 	const FString MissingPath = WriteScratchScript(
 		TEXT("Missing"),
 		TEXT("raise RuntimeError('boom before assignment')\n"));
+	// The lookup of the never-bound name fails too, and its NameError traceback
+	// is logged line by line like the script's own. The three patterns from
+	// round 1 are still registered, so only the new line type is added here.
+	AddExpectedError(TEXT("NameError"), EAutomationExpectedErrorFlags::Contains, /*Occurrences*/ 0);
 	const TSharedPtr<FJsonObject> MissingResponse = RunPythonFile(MissingPath, TEXT("uemcp_never_bound"));
 	TestTrue(TEXT("a script that never binds still returns an object"), MissingResponse.IsValid());
 	if (MissingResponse.IsValid())
