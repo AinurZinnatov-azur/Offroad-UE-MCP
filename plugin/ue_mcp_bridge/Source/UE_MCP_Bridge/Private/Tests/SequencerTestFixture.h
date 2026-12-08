@@ -18,8 +18,14 @@
 #include "Engine/SkeletalMesh.h"
 #include "LevelSequence.h"
 #include "MovieScene.h"
+#include "Animation/AnimSequence.h"
+#include "Animation/AnimCurveTypes.h"
+#include "Animation/AnimData/CurveIdentifier.h"
+#include "Animation/AnimData/IAnimationDataController.h"
+#include "Animation/Skeleton.h"
 #include "Animation/SkeletalMeshActor.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Curves/RichCurve.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectGlobals.h"
 
@@ -51,6 +57,112 @@ namespace UEMCPTest
 		{
 			MovieScene->SetDisplayRate(FFrameRate(30, 1));
 		}
+		FAssetRegistryModule::AssetCreated(Sequence);
+		return Sequence;
+	}
+
+	/** Create an in-memory AnimSequence at /Game/__UEMCPTest/<Name> bound to
+	 *  the engine SkeletalCube's skeleton (phase 2, task 6 of the Monolith
+	 *  port plan). Authored through IAnimationDataController - the same
+	 *  interface the read handlers go through - at 30 fps: NumFrames frames of
+	 *  root bone transforms (index 0 of the reference skeleton, zero position
+	 *  / identity rotation / unit scale on every frame) plus one float curve
+	 *  "TestCurve" with two keys (value 1 at frame 0, value 2 at the last
+	 *  frame). The caller owns cleanup: pass the sequence to
+	 *  CleanupTestObjects. */
+	inline UAnimSequence* CreateTestAnimSequence(const FString& Name, int32 NumFrames)
+	{
+		const FString PackagePath = FString::Printf(TEXT("/Game/__UEMCPTest/%s"), *Name);
+		UPackage* Package = CreatePackage(*PackagePath);
+		if (!Package)
+		{
+			return nullptr;
+		}
+		UAnimSequence* Sequence = NewObject<UAnimSequence>(
+			Package, UAnimSequence::StaticClass(), *Name, RF_Public | RF_Standalone);
+		if (!Sequence)
+		{
+			return nullptr;
+		}
+		USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(
+			nullptr, TEXT("/Engine/EngineMeshes/SkeletalCube.SkeletalCube"));
+		USkeleton* Skeleton = Mesh ? Mesh->GetSkeleton() : nullptr;
+		if (!Skeleton)
+		{
+			return nullptr;
+		}
+		Sequence->SetSkeleton(Skeleton);
+
+		// AddBoneCurve validates the bone against the skeleton's reference
+		// skeleton and logs an engine error on a miss (which fails an
+		// automation test), so the keyed track has to carry a real bone name:
+		// index 0 of the reference skeleton is the root.
+		const FReferenceSkeleton& RefSkel = Skeleton->GetReferenceSkeleton();
+		if (RefSkel.GetNum() <= 0 || NumFrames < 1)
+		{
+			return nullptr;
+		}
+		const FName RootBoneName = RefSkel.GetBoneName(0);
+
+		IAnimationDataController& Controller = Sequence->GetController();
+		// Authoring happens inside a bracket, exactly like the engine's own
+		// UAnimSequence::PopulateModel (AnimSequence.cpp:4259-4323). Each
+		// controller call notifies outside a bracket, and UAnimSequenceBase
+		// answers those by queueing DDC compression (HandleTrackDataChanged ->
+		// BeginCacheDerivedDataForCurrentPlatform), whose worker thread evaluates
+		// the Control Rig against a half-built model and asserts on the stale
+		// IsControlActive array (FKControlRig.cpp:125). Inside a bracket the
+		// notify collector suppresses that queuing, and the model refreshes the
+		// rig's active-control array on the bracket-internal notifies instead.
+		Controller.OpenBracket(
+			FText::FromString(TEXT("CreateTestAnimSequence")), /*bShouldTransact*/ false);
+		// The editor's data model for a UAnimSequence is the Sequencer-based
+		// UAnimationSequencerDataModel (AnimationData plugin), whose controller
+		// works against a MovieScene with one Control Rig track. InitializeModel
+		// builds that MovieScene - the engine's own UAnimSequenceFactory calls
+		// it the same way (AnimSequenceFactory.cpp:76) - and every controller
+		// call below dereferences it, so it has to come first.
+		Controller.InitializeModel();
+		// No transactions: the fixture builds a throwaway in-memory asset and
+		// the tests run headless.
+		Controller.SetFrameRate(FFrameRate(30, 1), /*bShouldTransact*/ false);
+		Controller.SetNumberOfFrames(FFrameNumber(NumFrames), /*bShouldTransact*/ false);
+
+		// The editor model stores bone tracks dense, one key per frame (key
+		// index == frame number), so NumFrames + 1 entries cover frames
+		// 0..NumFrames: zero position, identity rotation, unit scale.
+		const int32 NumKeys = NumFrames + 1;
+		TArray<FVector> Positions;
+		Positions.SetNum(NumKeys);
+		for (FVector& P : Positions) { P = FVector::ZeroVector; }
+		TArray<FQuat> Rotations;
+		Rotations.SetNum(NumKeys);
+		for (FQuat& Q : Rotations) { Q = FQuat::Identity; }
+		TArray<FVector> Scales;
+		Scales.SetNum(NumKeys);
+		for (FVector& S : Scales) { S = FVector::OneVector; }
+		Controller.AddBoneCurve(RootBoneName, /*bShouldTransact*/ false);
+		Controller.SetBoneTrackKeys(
+			RootBoneName, Positions, Rotations, Scales, /*bShouldTransact*/ false);
+
+		// One float curve with two keys: value 1 at frame 0, value 2 at the
+		// last frame (its time in seconds through the sampling rate).
+		const FAnimationCurveIdentifier TestCurveId(
+			FName(TEXT("TestCurve")), ERawCurveTrackTypes::RCT_Float);
+		Controller.AddCurve(TestCurveId, /*CurveFlags*/ 0x00000004, /*bShouldTransact*/ false);
+		const TArray<FRichCurveKey> CurveKeys = {
+			FRichCurveKey(0.0f, 1.0f),
+			FRichCurveKey(
+				static_cast<float>(Sequence->GetSamplingFrameRate().AsSeconds(FFrameTime(NumFrames))), 2.0f),
+		};
+		Controller.SetCurveKeys(TestCurveId, CurveKeys, /*bShouldTransact*/ false);
+
+		// Mark the model populated, as the engine's factory does: the model
+		// rebuilds the Control Rig section's channel proxy on this notification,
+		// which is what makes the keyed values readable back.
+		Controller.NotifyPopulated();
+		Controller.CloseBracket(/*bShouldTransact*/ false);
+
 		FAssetRegistryModule::AssetCreated(Sequence);
 		return Sequence;
 	}

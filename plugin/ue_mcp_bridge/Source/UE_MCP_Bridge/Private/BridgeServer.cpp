@@ -38,6 +38,7 @@
 #include "Handlers/NetworkingHandlers.h"
 #include "Handlers/NiagaraHandlers.h"
 #include "Handlers/SequencerHandlers.h"
+#include "Handlers/AnimationHandlers.h"
 #include "Handlers/SplineHandlers.h"
 #include "Handlers/PhysicsHandlers.h"
 #include "Handlers/StateTreeHandlers.h"
@@ -131,6 +132,7 @@ FMCPBridgeServer::FMCPBridgeServer(int32 Port, const FString& InPortSource, bool
 	FNetworkingHandlers::RegisterHandlers(HandlerRegistry);
 	FNiagaraHandlers::RegisterHandlers(HandlerRegistry);
 	FSequencerHandlers::RegisterHandlers(HandlerRegistry);
+	FAnimationHandlers::RegisterHandlers(HandlerRegistry);
 	FSplineHandlers::RegisterHandlers(HandlerRegistry);
 	FPhysicsHandlers::RegisterHandlers(HandlerRegistry);
 	FProjectHandlers::RegisterHandlers(HandlerRegistry);

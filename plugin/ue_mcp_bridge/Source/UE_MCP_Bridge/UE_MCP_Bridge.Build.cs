@@ -21,6 +21,8 @@ public class UE_MCP_Bridge : ModuleRules
 	// Private/Tests/SequencerDumpTests.cpp: same reason.
 	// Private/Handlers/SequencerHandlers_Bake.cpp and
 	// Private/Tests/SequencerBakeTests.cpp: same reason.
+	// Private/Handlers/AnimationHandlers_Read.cpp and
+	// Private/Tests/AnimationReadTests.cpp: same reason.
 	public UE_MCP_Bridge(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = ModuleRules.PCHUsageMode.UseExplicitOrSharedPCHs;

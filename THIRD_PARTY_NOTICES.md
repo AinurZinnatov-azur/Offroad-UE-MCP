@@ -8,7 +8,10 @@ upstream project.
 
 Adapted code: `plugin/ue_mcp_bridge/Source/UE_MCP_Bridge/Private/Handlers/MaterialHandlers.cpp`,
 `FMaterialHandlers::ClearPropertyUseConstant` (ported from `ClearUseConstant` in
-`Source/MonolithMaterial/Private/MonolithMaterialActions.cpp`).
+`Source/MonolithMaterial/Private/MonolithMaterialActions.cpp`);
+`plugin/ue_mcp_bridge/Source/UE_MCP_Bridge/Private/Handlers/AnimationHandlers_Read.cpp`
+(the eight `FAnimationHandlers::Handle*` read bodies, ported from
+`Source/MonolithAnimation/Private/MonolithAnimationActions.cpp`).
 
 Upstream: https://github.com/tumourlove/monolith
 

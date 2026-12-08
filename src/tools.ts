@@ -20,6 +20,7 @@ import { reflectionTool } from "./tools/reflection.js";
 import { gameplayTool } from "./tools/gameplay.js";
 import { networkingTool } from "./tools/networking.js";
 import { statetreeTool } from "./tools/statetree.js";
+import { animationTool } from "./tools/animation.js";
 
 export const ALL_TOOLS: ToolDef[] = [
   projectTool,
@@ -35,6 +36,7 @@ export const ALL_TOOLS: ToolDef[] = [
   gameplayTool,
   networkingTool,
   statetreeTool,
+  animationTool,
 ];
 
 /**
