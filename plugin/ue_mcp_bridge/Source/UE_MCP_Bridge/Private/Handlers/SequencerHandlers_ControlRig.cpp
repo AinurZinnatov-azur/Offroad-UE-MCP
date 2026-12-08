@@ -31,6 +31,7 @@
 #include "GameFramework/Actor.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "LevelSequence.h"
+#include "LevelSequenceEditorBlueprintLibrary.h"
 #include "MovieScene.h"
 #include "MovieSceneTrack.h"
 #include "MovieSceneBindingProxy.h"
@@ -74,6 +75,396 @@ namespace
 			return nullptr;
 		}
 		return RigClass;
+	}
+
+	// ─── set_control_rig_keys helpers (phase 2, task 3) ────────────────
+
+	// The ERigControlType name, the same string list_control_rig_controls
+	// reports and set_control_rig_keys answers with.
+	FString ControlRigControlTypeName(ERigControlType Type)
+	{
+		return StaticEnum<ERigControlType>()->GetNameStringByValue(static_cast<int64>(Type));
+	}
+
+	// One parsed key: the frame plus the value converted to the C++ type the
+	// control expects. Only the member matching the control's type is read by
+	// the writer; the transform members are all filled from one {location,
+	// rotation, scale} parse so the three transform types share it.
+	struct FControlRigKeyWrite
+	{
+		FFrameNumber Frame;
+		bool bBool = false;
+		float Float = 0.0f;
+		int32 Integer = 0;
+		FVector2D Vector2D = FVector2D::ZeroVector;
+		FVector Vector = FVector::ZeroVector;
+		FRotator Rotator = FRotator::ZeroRotator;
+		FTransform Transform = FTransform::Identity;
+		FEulerTransform EulerTransform = FEulerTransform();
+		FTransformNoScale TransformNoScale;
+	};
+
+	// Read a JSON array of exactly Count numbers. Returns false and fills Err
+	// when the value is not an array of that many numbers.
+	bool ReadControlRigNumberArray(const TSharedPtr<FJsonValue>& Value, int32 Count, TArray<double>& Out, FString& Err)
+	{
+		const TArray<TSharedPtr<FJsonValue>>* Array = nullptr;
+		if (Value->Type != EJson::Array || !Value->TryGetArray(Array))
+		{
+			Err = FString::Printf(TEXT("expects an array of %d numbers"), Count);
+			return false;
+		}
+		if (Array->Num() != Count)
+		{
+			Err = FString::Printf(TEXT("expects an array of %d numbers, got %d"), Count, Array->Num());
+			return false;
+		}
+		Out.SetNum(Count);
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			double Number = 0.0;
+			const TSharedPtr<FJsonValue>& Element = (*Array)[Index];
+			if (!Element.IsValid() || !Element->TryGetNumber(Number))
+			{
+				Err = FString::Printf(TEXT("expects an array of %d numbers, element %d is not a number"), Count, Index);
+				return false;
+			}
+			Out[Index] = Number;
+		}
+		return true;
+	}
+
+	TArray<TSharedPtr<FJsonValue>> ControlRigVectorToJson(const FVector& Value)
+	{
+		return {
+			MakeShared<FJsonValueNumber>(Value.X),
+			MakeShared<FJsonValueNumber>(Value.Y),
+			MakeShared<FJsonValueNumber>(Value.Z),
+		};
+	}
+
+	// [roll, pitch, yaw], the order the plan's value spec uses.
+	TArray<TSharedPtr<FJsonValue>> ControlRigRotatorToJson(const FRotator& Value)
+	{
+		return {
+			MakeShared<FJsonValueNumber>(Value.Roll),
+			MakeShared<FJsonValueNumber>(Value.Pitch),
+			MakeShared<FJsonValueNumber>(Value.Yaw),
+		};
+	}
+
+	TSharedPtr<FJsonObject> ControlRigTransformToJson(const FTransform& Value)
+	{
+		TSharedRef<FJsonObject> Object = MakeShared<FJsonObject>();
+		Object->SetArrayField(TEXT("location"), ControlRigVectorToJson(Value.GetLocation()));
+		Object->SetArrayField(TEXT("rotation"), ControlRigRotatorToJson(Value.GetRotation().Rotator()));
+		Object->SetArrayField(TEXT("scale"), ControlRigVectorToJson(Value.GetScale3D()));
+		return Object;
+	}
+
+	// Parse a {location:[x,y,z], rotation:[roll,pitch,yaw], scale?:[x,y,z]}
+	// object. location is required; rotation defaults to zero and scale to
+	// one. Fills every transform member so the writer can pick by control type.
+	FString ParseControlRigTransformValue(const TSharedPtr<FJsonValue>& Value, FControlRigKeyWrite& Out)
+	{
+		const TSharedPtr<FJsonObject>* Object = nullptr;
+		if (Value->Type != EJson::Object || !Value->TryGetObject(Object) || !Object->IsValid())
+		{
+			return TEXT("expects an object {location:[x,y,z], rotation:[roll,pitch,yaw], scale?:[x,y,z]}");
+		}
+		const TSharedPtr<FJsonObject>& Source = *Object;
+		FString Err;
+
+		const TSharedPtr<FJsonValue> LocationValue = Source->TryGetField(TEXT("location"));
+		if (!LocationValue.IsValid())
+		{
+			return TEXT("transform value needs a 'location' array [x,y,z]");
+		}
+		TArray<double> Location;
+		if (!ReadControlRigNumberArray(LocationValue, 3, Location, Err))
+		{
+			return Err;
+		}
+
+		FRotator Rotator = FRotator::ZeroRotator;
+		const TSharedPtr<FJsonValue> RotationValue = Source->TryGetField(TEXT("rotation"));
+		if (RotationValue.IsValid() && RotationValue->Type == EJson::Array)
+		{
+			TArray<double> Rotation;
+			if (!ReadControlRigNumberArray(RotationValue, 3, Rotation, Err))
+			{
+				return Err;
+			}
+			Rotator.Roll = Rotation[0];
+			Rotator.Pitch = Rotation[1];
+			Rotator.Yaw = Rotation[2];
+		}
+
+		FVector Scale = FVector::OneVector;
+		const TSharedPtr<FJsonValue> ScaleValue = Source->TryGetField(TEXT("scale"));
+		if (ScaleValue.IsValid() && ScaleValue->Type == EJson::Array)
+		{
+			TArray<double> ScaleArray;
+			if (!ReadControlRigNumberArray(ScaleValue, 3, ScaleArray, Err))
+			{
+				return Err;
+			}
+			Scale = FVector(ScaleArray[0], ScaleArray[1], ScaleArray[2]);
+		}
+
+		const FVector LocationVector(Location[0], Location[1], Location[2]);
+		Out.Transform = FTransform(Rotator, LocationVector, Scale);
+		Out.EulerTransform = FEulerTransform(LocationVector, Rotator, Scale);
+		Out.TransformNoScale = FTransformNoScale(LocationVector, Rotator.Quaternion());
+		return TEXT("");
+	}
+
+	// Parse one {frame, value} key object into Write, validating value against
+	// the control's type. Returns an error message on a bad frame or a value of
+	// the wrong type; nothing is written until every key has parsed (the
+	// caller's two-pass), so a wrong type leaves the sequence untouched.
+	FString ParseControlRigKeyValue(const TSharedPtr<FJsonObject>& KeyObject, ERigControlType Type, FControlRigKeyWrite& Out)
+	{
+		double FrameNumber = 0.0;
+		if (!KeyObject->TryGetNumberField(TEXT("frame"), FrameNumber))
+		{
+			return TEXT("Each key needs a numeric 'frame'");
+		}
+		Out.Frame = FFrameNumber(FMath::RoundToInt32(FrameNumber));
+
+		const TSharedPtr<FJsonValue> Value = KeyObject->TryGetField(TEXT("value"));
+		if (!Value.IsValid())
+		{
+			return TEXT("Each key needs a 'value'");
+		}
+
+		FString Err;
+		switch (Type)
+		{
+		case ERigControlType::Bool:
+			if (Value->Type != EJson::Boolean) { return TEXT("control type Bool expects a boolean value"); }
+			Out.bBool = Value->AsBool();
+			return TEXT("");
+		case ERigControlType::Float:
+		case ERigControlType::ScaleFloat:
+			if (Value->Type != EJson::Number) { return FString::Printf(TEXT("control type %s expects a number value"), *ControlRigControlTypeName(Type)); }
+			Out.Float = static_cast<float>(Value->AsNumber());
+			return TEXT("");
+		case ERigControlType::Integer:
+			if (Value->Type != EJson::Number) { return FString::Printf(TEXT("control type %s expects a number value"), *ControlRigControlTypeName(Type)); }
+			Out.Integer = FMath::RoundToInt32(Value->AsNumber());
+			return TEXT("");
+		case ERigControlType::Vector2D:
+		{
+			TArray<double> Vector;
+			if (!ReadControlRigNumberArray(Value, 2, Vector, Err)) { return FString::Printf(TEXT("control type Vector2D %s"), *Err); }
+			Out.Vector2D = FVector2D(Vector[0], Vector[1]);
+			return TEXT("");
+		}
+		case ERigControlType::Position:
+		{
+			TArray<double> Vector;
+			if (!ReadControlRigNumberArray(Value, 3, Vector, Err)) { return FString::Printf(TEXT("control type Position %s"), *Err); }
+			Out.Vector = FVector(Vector[0], Vector[1], Vector[2]);
+			return TEXT("");
+		}
+		case ERigControlType::Scale:
+		{
+			TArray<double> Vector;
+			if (!ReadControlRigNumberArray(Value, 3, Vector, Err)) { return FString::Printf(TEXT("control type Scale %s"), *Err); }
+			Out.Vector = FVector(Vector[0], Vector[1], Vector[2]);
+			return TEXT("");
+		}
+		case ERigControlType::Rotator:
+		{
+			TArray<double> Vector;
+			if (!ReadControlRigNumberArray(Value, 3, Vector, Err)) { return FString::Printf(TEXT("control type Rotator %s"), *Err); }
+			Out.Rotator.Roll = Vector[0];
+			Out.Rotator.Pitch = Vector[1];
+			Out.Rotator.Yaw = Vector[2];
+			return TEXT("");
+		}
+		case ERigControlType::Transform:
+		case ERigControlType::EulerTransform:
+		case ERigControlType::TransformNoScale:
+			return ParseControlRigTransformValue(Value, Out);
+		default:
+			return FString::Printf(
+				TEXT("control type %s is not supported by set_control_rig_keys"), *ControlRigControlTypeName(Type));
+		}
+	}
+
+	// The C++ analogue of the TS suggestNames hint: the first three control
+	// names in the rig that start with the first three characters of the miss.
+	FString BuildControlRigKeyNotFoundMessage(UControlRig* Rig, const FString& ControlName)
+	{
+		const FString Prefix = ControlName.Left(3);
+		TArray<FString> Suggestions;
+		if (URigHierarchy* Hierarchy = Rig->GetHierarchy())
+		{
+			for (FRigControlElement* Element : Hierarchy->GetControls())
+			{
+				if (!Element)
+				{
+					continue;
+				}
+				const FString Name = Element->GetFName().ToString();
+				if (Name.StartsWith(Prefix, ESearchCase::IgnoreCase))
+				{
+					Suggestions.Add(Name);
+					if (Suggestions.Num() == 3)
+					{
+						break;
+					}
+				}
+			}
+		}
+		if (Suggestions.Num() > 0)
+		{
+			return FString::Printf(
+				TEXT("Control '%s' not found in the rig. Did you mean: %s?"),
+				*ControlName, *FString::Join(Suggestions, TEXT(", ")));
+		}
+		return FString::Printf(TEXT("Control '%s' not found in the rig"), *ControlName);
+	}
+
+	// Write one key through the engine setter matching the control type (and
+	// world space for transform controls). bSetKey=true, DisplayRate frames.
+	void WriteControlRigKey(
+		ULevelSequence* Sequence, UControlRig* Rig, FName ControlName,
+		const FControlRigKeyWrite& Write, ERigControlType Type, bool bWorldSpace)
+	{
+		constexpr EMovieSceneTimeUnit TimeUnit = EMovieSceneTimeUnit::DisplayRate;
+		if (bWorldSpace)
+		{
+			// Only transform controls reach here; the caller rejects world space
+			// on every other type.
+			UControlRigSequencerEditorLibrary::SetControlRigWorldTransform(
+				Sequence, Rig, ControlName, Write.Frame, Write.Transform, TimeUnit, /*bSetKey*/ true);
+			return;
+		}
+		switch (Type)
+		{
+		case ERigControlType::Bool:
+			UControlRigSequencerEditorLibrary::SetLocalControlRigBool(Sequence, Rig, ControlName, Write.Frame, Write.bBool, TimeUnit, true);
+			break;
+		case ERigControlType::Float:
+		case ERigControlType::ScaleFloat:
+			UControlRigSequencerEditorLibrary::SetLocalControlRigFloat(Sequence, Rig, ControlName, Write.Frame, Write.Float, TimeUnit, true);
+			break;
+		case ERigControlType::Integer:
+			UControlRigSequencerEditorLibrary::SetLocalControlRigInt(Sequence, Rig, ControlName, Write.Frame, Write.Integer, TimeUnit, true);
+			break;
+		case ERigControlType::Vector2D:
+			UControlRigSequencerEditorLibrary::SetLocalControlRigVector2D(Sequence, Rig, ControlName, Write.Frame, Write.Vector2D, TimeUnit, true);
+			break;
+		case ERigControlType::Position:
+			UControlRigSequencerEditorLibrary::SetLocalControlRigPosition(Sequence, Rig, ControlName, Write.Frame, Write.Vector, TimeUnit, true);
+			break;
+		case ERigControlType::Scale:
+			UControlRigSequencerEditorLibrary::SetLocalControlRigScale(Sequence, Rig, ControlName, Write.Frame, Write.Vector, TimeUnit, true);
+			break;
+		case ERigControlType::Rotator:
+			UControlRigSequencerEditorLibrary::SetLocalControlRigRotator(Sequence, Rig, ControlName, Write.Frame, Write.Rotator, TimeUnit, true);
+			break;
+		case ERigControlType::EulerTransform:
+			UControlRigSequencerEditorLibrary::SetLocalControlRigEulerTransform(Sequence, Rig, ControlName, Write.Frame, Write.EulerTransform, TimeUnit, true);
+			break;
+		case ERigControlType::TransformNoScale:
+			UControlRigSequencerEditorLibrary::SetLocalControlRigTransformNoScale(Sequence, Rig, ControlName, Write.Frame, Write.TransformNoScale, TimeUnit, true);
+			break;
+		case ERigControlType::Transform:
+			UControlRigSequencerEditorLibrary::SetLocalControlRigTransform(Sequence, Rig, ControlName, Write.Frame, Write.Transform, TimeUnit, true);
+			break;
+		default:
+			break;
+		}
+	}
+
+	// Read a control's value back at a frame through the matching getter and
+	// serialize it in the shape the caller wrote it, so the response carries the
+	// state after the write rather than the params (Global Constraints).
+	TSharedRef<FJsonObject> ReadControlRigKey(
+		ULevelSequence* Sequence, UControlRig* Rig, FName ControlName,
+		ERigControlType Type, FFrameNumber Frame, bool bWorldSpace)
+	{
+		constexpr EMovieSceneTimeUnit TimeUnit = EMovieSceneTimeUnit::DisplayRate;
+		TSharedRef<FJsonObject> KeyObject = MakeShared<FJsonObject>();
+		KeyObject->SetNumberField(TEXT("frame"), Frame.Value);
+
+		if (bWorldSpace)
+		{
+			const FTransform Transform = UControlRigSequencerEditorLibrary::GetControlRigWorldTransform(
+				Sequence, Rig, ControlName, Frame, TimeUnit);
+			KeyObject->SetObjectField(TEXT("value"), ControlRigTransformToJson(Transform));
+			return KeyObject;
+		}
+
+		switch (Type)
+		{
+		case ERigControlType::Bool:
+			KeyObject->SetBoolField(TEXT("value"), UControlRigSequencerEditorLibrary::GetLocalControlRigBool(Sequence, Rig, ControlName, Frame, TimeUnit));
+			break;
+		case ERigControlType::Float:
+		case ERigControlType::ScaleFloat:
+			KeyObject->SetNumberField(TEXT("value"), UControlRigSequencerEditorLibrary::GetLocalControlRigFloat(Sequence, Rig, ControlName, Frame, TimeUnit));
+			break;
+		case ERigControlType::Integer:
+			KeyObject->SetNumberField(TEXT("value"), UControlRigSequencerEditorLibrary::GetLocalControlRigInt(Sequence, Rig, ControlName, Frame, TimeUnit));
+			break;
+		case ERigControlType::Vector2D:
+		{
+			const FVector2D Value = UControlRigSequencerEditorLibrary::GetLocalControlRigVector2D(Sequence, Rig, ControlName, Frame, TimeUnit);
+			KeyObject->SetArrayField(TEXT("value"), { MakeShared<FJsonValueNumber>(Value.X), MakeShared<FJsonValueNumber>(Value.Y) });
+			break;
+		}
+		case ERigControlType::Position:
+		{
+			const FVector Value = UControlRigSequencerEditorLibrary::GetLocalControlRigPosition(Sequence, Rig, ControlName, Frame, TimeUnit);
+			KeyObject->SetArrayField(TEXT("value"), ControlRigVectorToJson(Value));
+			break;
+		}
+		case ERigControlType::Scale:
+		{
+			const FVector Value = UControlRigSequencerEditorLibrary::GetLocalControlRigScale(Sequence, Rig, ControlName, Frame, TimeUnit);
+			KeyObject->SetArrayField(TEXT("value"), ControlRigVectorToJson(Value));
+			break;
+		}
+		case ERigControlType::Rotator:
+		{
+			const FRotator Value = UControlRigSequencerEditorLibrary::GetLocalControlRigRotator(Sequence, Rig, ControlName, Frame, TimeUnit);
+			KeyObject->SetArrayField(TEXT("value"), ControlRigRotatorToJson(Value));
+			break;
+		}
+		case ERigControlType::EulerTransform:
+		{
+			const FEulerTransform Value = UControlRigSequencerEditorLibrary::GetLocalControlRigEulerTransform(Sequence, Rig, ControlName, Frame, TimeUnit);
+			TSharedRef<FJsonObject> Object = MakeShared<FJsonObject>();
+			Object->SetArrayField(TEXT("location"), ControlRigVectorToJson(Value.Location));
+			Object->SetArrayField(TEXT("rotation"), ControlRigRotatorToJson(Value.Rotation));
+			Object->SetArrayField(TEXT("scale"), ControlRigVectorToJson(Value.Scale));
+			KeyObject->SetObjectField(TEXT("value"), Object);
+			break;
+		}
+		case ERigControlType::TransformNoScale:
+		{
+			const FTransformNoScale Value = UControlRigSequencerEditorLibrary::GetLocalControlRigTransformNoScale(Sequence, Rig, ControlName, Frame, TimeUnit);
+			TSharedRef<FJsonObject> Object = MakeShared<FJsonObject>();
+			Object->SetArrayField(TEXT("location"), ControlRigVectorToJson(Value.Location));
+			Object->SetArrayField(TEXT("rotation"), ControlRigRotatorToJson(Value.Rotation.Rotator()));
+			KeyObject->SetObjectField(TEXT("value"), Object);
+			break;
+		}
+		case ERigControlType::Transform:
+		{
+			const FTransform Value = UControlRigSequencerEditorLibrary::GetLocalControlRigTransform(Sequence, Rig, ControlName, Frame, TimeUnit);
+			KeyObject->SetObjectField(TEXT("value"), ControlRigTransformToJson(Value));
+			break;
+		}
+		default:
+			break;
+		}
+		return KeyObject;
 	}
 }
 
@@ -368,5 +759,128 @@ TSharedPtr<FJsonValue> FSequencerHandlers::ListControlRigControls(const TSharedP
 		Result->SetNumberField(TEXT("nextOffset"), End);
 	}
 	Result->SetNumberField(TEXT("rigCount"), Rigs.Num());
+	return MCPResult(Result);
+}
+
+// set_control_rig_keys -- key a Control Rig control at frames and read the
+// keyed values back (phase 2, task 3 of the Monolith port plan).
+//
+// The engine's SetLocalControlRig* setters turn into a real key only through
+// ControlRig->ControlModified(), which a FControlRigParameterTrackEditor
+// handles - and that editor exists only while the sequence is open in
+// Sequencer. The GetLocalControlRig* getters read through GetSequencerFromAsset,
+// which dereferences the current sequence (ControlRigSequencerEditorLibrary.cpp:
+// 200). So the sequence must be open for both the write and the read-back; the
+// handler opens it when it is not already the current one and leaves it open,
+// the way play_sequence does.
+// Params: sequencePath, actorLabel, controlName, keys ([{frame, value}]),
+// space? ("local" default, "world" for transform controls).
+TSharedPtr<FJsonValue> FSequencerHandlers::SetControlRigKeys(const TSharedPtr<FJsonObject>& Params)
+{
+	FString SequencePath;
+	if (auto Err = RequireString(Params, TEXT("sequencePath"), SequencePath)) return Err;
+	ULevelSequence* Sequence = LoadAssetByPath<ULevelSequence>(SequencePath);
+	if (!Sequence)
+	{
+		return MCPError(FString::Printf(TEXT("LevelSequence not found: %s"), *SequencePath));
+	}
+	FString ActorLabel;
+	if (auto Err = RequireString(Params, TEXT("actorLabel"), ActorLabel)) return Err;
+	FString ControlName;
+	if (auto Err = RequireString(Params, TEXT("controlName"), ControlName)) return Err;
+
+	const TArray<TSharedPtr<FJsonValue>>* Keys = nullptr;
+	if (!Params->TryGetArrayField(TEXT("keys"), Keys) || Keys->Num() == 0)
+	{
+		return MCPError(TEXT("Missing or empty 'keys' array"));
+	}
+
+	const FString Space = OptionalString(Params, TEXT("space"), TEXT("local"));
+	const bool bWorldSpace = Space.Equals(TEXT("world"), ESearchCase::IgnoreCase);
+	if (!bWorldSpace && !Space.Equals(TEXT("local"), ESearchCase::IgnoreCase))
+	{
+		return MCPError(FString::Printf(TEXT("Unknown space '%s'. Use 'local' or 'world'."), *Space));
+	}
+
+	// The rig behind the actor's binding, resolved the way the other Control
+	// Rig actions resolve it.
+	FString FindError;
+	UControlRig* Rig = FindSequenceControlRig(Sequence, ActorLabel, FindError);
+	if (!Rig)
+	{
+		return MCPError(FindError);
+	}
+
+	// The control must exist in the rig; a miss answers with the first few
+	// control names that start the same way (the suggestNames analogue).
+	FRigControlElement* Element = Rig->FindControl(FName(*ControlName));
+	if (!Element)
+	{
+		return MCPError(BuildControlRigKeyNotFoundMessage(Rig, ControlName));
+	}
+	const ERigControlType ControlType = Element->Settings.ControlType;
+
+	// World space is a transform concept; every other control type is keyed in
+	// local space.
+	const bool bIsTransformControl =
+		ControlType == ERigControlType::Transform ||
+		ControlType == ERigControlType::EulerTransform ||
+		ControlType == ERigControlType::TransformNoScale;
+	if (bWorldSpace && !bIsTransformControl)
+	{
+		return MCPError(FString::Printf(
+			TEXT("space 'world' needs a Transform, EulerTransform or TransformNoScale control, but '%s' is %s"),
+			*ControlName, *ControlRigControlTypeName(ControlType)));
+	}
+
+	// Parse and validate every key before any of them is written, so a wrong
+	// value type leaves the sequence untouched (Review Focus).
+	TArray<FControlRigKeyWrite> Writes;
+	Writes.Reserve(Keys->Num());
+	for (const TSharedPtr<FJsonValue>& KeyValue : *Keys)
+	{
+		const TSharedPtr<FJsonObject>* KeyObject = nullptr;
+		if (!KeyValue->TryGetObject(KeyObject) || !KeyObject->IsValid())
+		{
+			return MCPError(TEXT("Each key must be an object {frame, value}"));
+		}
+		FControlRigKeyWrite Write;
+		const FString ParseError = ParseControlRigKeyValue(*KeyObject, ControlType, Write);
+		if (!ParseError.IsEmpty())
+		{
+			return MCPError(ParseError);
+		}
+		Writes.Add(MoveTemp(Write));
+	}
+
+	// Keying and read-back both go through the open Sequencer; open it when the
+	// target is not already the current sequence.
+	if (ULevelSequenceEditorBlueprintLibrary::GetCurrentLevelSequence() != Sequence)
+	{
+		if (!ULevelSequenceEditorBlueprintLibrary::OpenLevelSequence(Sequence))
+		{
+			return MCPError(FString::Printf(
+				TEXT("Failed to open '%s' in Sequencer; Control Rig keys need it open."), *Sequence->GetPathName()));
+		}
+	}
+
+	FScopedTransaction Transaction(NSLOCTEXT("UEMCPBridge", "SequencerSetControlRigKeys", "Sequencer: set Control Rig keys"));
+
+	const FName ControlFName(*ControlName);
+	TArray<TSharedRef<FJsonObject>> ResponseKeys;
+	ResponseKeys.Reserve(Writes.Num());
+	for (const FControlRigKeyWrite& Write : Writes)
+	{
+		WriteControlRigKey(Sequence, Rig, ControlFName, Write, ControlType, bWorldSpace);
+		ResponseKeys.Add(ReadControlRigKey(Sequence, Rig, ControlFName, ControlType, Write.Frame, bWorldSpace));
+	}
+
+	// The response carries the values read back after the write, not the params
+	// (Global Constraints). Frames, not seconds.
+	auto Result = MCPSuccess();
+	Result->SetStringField(TEXT("controlName"), ControlName);
+	Result->SetStringField(TEXT("type"), ControlRigControlTypeName(ControlType));
+	Result->SetArrayField(TEXT("keys"), ResponseKeys);
+	Sequence->GetOutermost()->MarkPackageDirty();
 	return MCPResult(Result);
 }

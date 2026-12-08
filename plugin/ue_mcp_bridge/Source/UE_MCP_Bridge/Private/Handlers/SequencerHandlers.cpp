@@ -51,6 +51,7 @@ void FSequencerHandlers::RegisterHandlers(FMCPHandlerRegistry& Registry)
 	Registry.RegisterHandler(TEXT("set_sequence_keyframes"), &SetKeyframes);
 	Registry.RegisterHandler(TEXT("add_control_rig_track"), &AddControlRigTrack);
 	Registry.RegisterHandler(TEXT("list_control_rig_controls"), &ListControlRigControls);
+	Registry.RegisterHandler(TEXT("set_control_rig_keys"), &SetControlRigKeys);
 }
 
 // ─── #548 sequencer authoring helpers ────────────────────────────────

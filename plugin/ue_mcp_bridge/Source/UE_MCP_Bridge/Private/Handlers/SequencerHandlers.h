@@ -48,4 +48,5 @@ private:
 	static TSharedPtr<FJsonValue> SetKeyframes(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> AddControlRigTrack(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> ListControlRigControls(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> SetControlRigKeys(const TSharedPtr<FJsonObject>& Params);
 };

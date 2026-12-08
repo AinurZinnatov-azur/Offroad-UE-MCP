@@ -1,5 +1,5 @@
-// Coverage for add_control_rig_track and list_control_rig_controls
-// (phase 2, task 2 of the Monolith port plan).
+// Coverage for add_control_rig_track, list_control_rig_controls and
+// set_control_rig_keys (phase 2, tasks 2-3 of the Monolith port plan).
 //
 // The fixture (SequencerTestFixture.h) builds everything in memory under
 // /Game/__UEMCPTest/ from the engine's own SkeletalCube mesh - its skeleton
@@ -17,8 +17,11 @@
 #include "Tests/SequencerTestFixture.h"
 #include "Misc/AutomationTest.h"
 #include "LevelSequence.h"
+#include "LevelSequenceEditorBlueprintLibrary.h"
 #include "MovieScene.h"
 #include "MovieSceneTrack.h"
+#include "ControlRig.h"
+#include "ControlRigSequencerEditorLibrary.h"
 #include "Sequencer/MovieSceneControlRigParameterTrack.h"
 
 namespace
@@ -50,6 +53,52 @@ namespace
 		TSharedPtr<FJsonObject> Request = MakeShared<FJsonObject>();
 		Request->SetStringField(TEXT("sequencePath"), SequencePath);
 		return Request;
+	}
+
+	// One {frame, value} key for a transform control: location [0,0,LocationZ]
+	// and a zero rotation. scale is left out (the handler defaults it to one).
+	TSharedPtr<FJsonObject> MakeControlRigTransformKey(double Frame, double LocationZ)
+	{
+		TSharedPtr<FJsonObject> KeyObject = MakeShared<FJsonObject>();
+		KeyObject->SetNumberField(TEXT("frame"), Frame);
+		TSharedPtr<FJsonObject> Value = MakeShared<FJsonObject>();
+		Value->SetArrayField(TEXT("location"), {
+			MakeShared<FJsonValueNumber>(0.0),
+			MakeShared<FJsonValueNumber>(0.0),
+			MakeShared<FJsonValueNumber>(LocationZ),
+		});
+		Value->SetArrayField(TEXT("rotation"), {
+			MakeShared<FJsonValueNumber>(0.0),
+			MakeShared<FJsonValueNumber>(0.0),
+			MakeShared<FJsonValueNumber>(0.0),
+		});
+		KeyObject->SetObjectField(TEXT("value"), Value);
+		return KeyObject;
+	}
+
+	TSharedPtr<FJsonObject> MakeControlRigKeysRequest(
+		const FString& SequencePath, const FString& ActorLabel, const FString& ControlName,
+		const TArray<TSharedPtr<FJsonValue>>& Keys)
+	{
+		TSharedPtr<FJsonObject> Request = MakeShared<FJsonObject>();
+		Request->SetStringField(TEXT("sequencePath"), SequencePath);
+		Request->SetStringField(TEXT("actorLabel"), ActorLabel);
+		Request->SetStringField(TEXT("controlName"), ControlName);
+		Request->SetArrayField(TEXT("keys"), Keys);
+		return Request;
+	}
+
+	// Close the sequence set_control_rig_keys opened in Sequencer (only when it
+	// is still the current one) so the open editor does not outlive the
+	// garbage-marked package, then drop the test objects.
+	void CleanupControlRigKeysTest(ULevelSequence* Sequence, AActor* Actor)
+	{
+		if (Sequence && ULevelSequenceEditorBlueprintLibrary::GetCurrentLevelSequence() == Sequence)
+		{
+			Sequence->GetOutermost()->SetDirtyFlag(false);
+			ULevelSequenceEditorBlueprintLibrary::CloseLevelSequence();
+		}
+		UEMCPTest::CleanupTestObjects({ Sequence, Actor });
 	}
 }
 
@@ -223,6 +272,229 @@ bool FSequencerControlRigTrackTest::RunTest(const FString& Parameters)
 	}
 
 	UEMCPTest::CleanupTestObjects({ Sequence, Actor });
+	return true;
+}
+
+// set_control_rig_keys (phase 2, task 3): key a Control Rig control at frames
+// and read the keyed values back. An FK rig on the cube exposes EulerTransform
+// controls; the test keys the first transform control at frame 0 and frame 30
+// and checks the read-back, then checks that an unknown control name and a
+// wrong-typed value (a float into a transform control) both answer failure and
+// leave the sequence untouched (Review Focus).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FSequencerControlRigKeysTest,
+	"UE.MCP.Editor.Sequencer.ControlRigKeys",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSequencerControlRigKeysTest::RunTest(const FString& Parameters)
+{
+	ULevelSequence* Sequence = UEMCPTest::CreateTestSequence(TEXT("Seq_ControlRigKeys"));
+	ASkeletalMeshActor* Actor = UEMCPTest::SpawnSkeletalCube(TEXT("UEMCP_CRKeysCube"));
+	TestNotNull(TEXT("test sequence created"), Sequence);
+	TestNotNull(TEXT("test skeletal cube spawned"), Actor);
+	if (!Sequence || !Actor)
+	{
+		CleanupControlRigKeysTest(Sequence, Actor);
+		return true;
+	}
+	const FString SequencePath = Sequence->GetPathName();
+	const FString ActorLabel = Actor->GetActorLabel();
+
+	FMCPHandlerRegistry Registry;
+	FSequencerHandlers::RegisterHandlers(Registry);
+
+	// An FK Control Rig track on the cube (the task 2 setup). Keying needs the
+	// track to exist so the engine setter has somewhere to put the key.
+	const TSharedPtr<FJsonObject> Added = RunControlRigHandler(
+		Registry, TEXT("add_control_rig_track"), MakeControlRigAddRequest(SequencePath, ActorLabel));
+	TestTrue(TEXT("add_control_rig_track returns an object"), Added.IsValid());
+	if (!Added.IsValid())
+	{
+		CleanupControlRigKeysTest(Sequence, Actor);
+		return true;
+	}
+	{
+		bool bSuccess = false;
+		Added->TryGetBoolField(TEXT("success"), bSuccess);
+		TestTrue(TEXT("add_control_rig_track succeeds"), bSuccess);
+		if (!bSuccess)
+		{
+			CleanupControlRigKeysTest(Sequence, Actor);
+			return true;
+		}
+	}
+
+	// The first transform control the FK rig exposes. FK bones become
+	// EulerTransform controls, so this is normally an EulerTransform.
+	FString ControlName;
+	FString ControlType;
+	const TSharedPtr<FJsonObject> Listed = RunControlRigHandler(
+		Registry, TEXT("list_control_rig_controls"), MakeControlRigListRequest(SequencePath));
+	TestTrue(TEXT("list_control_rig_controls returns an object"), Listed.IsValid());
+	if (Listed.IsValid())
+	{
+		const TArray<TSharedPtr<FJsonValue>>* Controls = nullptr;
+		Listed->TryGetArrayField(TEXT("controls"), Controls);
+		if (Controls)
+		{
+			for (const TSharedPtr<FJsonValue>& Item : *Controls)
+			{
+				const TSharedPtr<FJsonObject>* Entry = nullptr;
+				if (!Item->TryGetObject(Entry) || !Entry->IsValid())
+				{
+					continue;
+				}
+				FString Type;
+				(*Entry)->TryGetStringField(TEXT("type"), Type);
+				if (Type == TEXT("Transform") || Type == TEXT("EulerTransform") || Type == TEXT("TransformNoScale"))
+				{
+					(*Entry)->TryGetStringField(TEXT("name"), ControlName);
+					ControlType = Type;
+					break;
+				}
+			}
+		}
+	}
+	TestTrue(TEXT("FK rig exposes a transform control"), !ControlName.IsEmpty());
+	if (ControlName.IsEmpty())
+	{
+		CleanupControlRigKeysTest(Sequence, Actor);
+		return true;
+	}
+
+	// Key the control at frame 0 (location z 0) and frame 30 (location z 50).
+	// The response reads each value back through the engine getter, so frame 30
+	// must report z ~ 50 and frame 0 z ~ 0 (Global Constraints: the response
+	// carries the state after the write, not the params).
+	{
+		TArray<TSharedPtr<FJsonValue>> Keys;
+		Keys.Add(MakeControlRigTransformKey(0.0, 0.0));
+		Keys.Add(MakeControlRigTransformKey(30.0, 50.0));
+		const TSharedPtr<FJsonObject> Response = RunControlRigHandler(
+			Registry, TEXT("set_control_rig_keys"), MakeControlRigKeysRequest(SequencePath, ActorLabel, ControlName, Keys));
+		TestTrue(TEXT("set_control_rig_keys returns an object"), Response.IsValid());
+		if (Response.IsValid())
+		{
+			bool bSuccess = false;
+			Response->TryGetBoolField(TEXT("success"), bSuccess);
+			TestTrue(TEXT("set_control_rig_keys succeeds"), bSuccess);
+
+			const TArray<TSharedPtr<FJsonValue>>* ResponseKeys = nullptr;
+			TestTrue(TEXT("response carries a keys array"), Response->TryGetArrayField(TEXT("keys"), ResponseKeys));
+			double Frame0Z = -1.0;
+			double Frame30Z = -1.0;
+			bool bFoundFrame0 = false;
+			bool bFoundFrame30 = false;
+			if (ResponseKeys)
+			{
+				for (const TSharedPtr<FJsonValue>& Item : *ResponseKeys)
+				{
+					const TSharedPtr<FJsonObject>* Entry = nullptr;
+					if (!Item->TryGetObject(Entry) || !Entry->IsValid())
+					{
+						continue;
+					}
+					double Frame = 0;
+					(*Entry)->TryGetNumberField(TEXT("frame"), Frame);
+					const TSharedPtr<FJsonValue> Value = (*Entry)->TryGetField(TEXT("value"));
+					const TSharedPtr<FJsonObject>* ValueObject = nullptr;
+					if (!Value.IsValid() || !Value->TryGetObject(ValueObject) || !ValueObject->IsValid())
+					{
+						continue;
+					}
+					const TArray<TSharedPtr<FJsonValue>>* Location = nullptr;
+					if (!(*ValueObject)->TryGetArrayField(TEXT("location"), Location) || Location->Num() != 3)
+					{
+						continue;
+					}
+					double Z = 0;
+					if ((*Location)[2].IsValid() && (*Location)[2]->TryGetNumber(Z))
+					{
+						if (FMath::IsNearlyZero(Frame)) { Frame0Z = Z; bFoundFrame0 = true; }
+						else if (FMath::IsNearlyEqual(Frame, 30.0)) { Frame30Z = Z; bFoundFrame30 = true; }
+					}
+				}
+			}
+			TestTrue(TEXT("read-back has frame 0"), bFoundFrame0);
+			TestTrue(TEXT("read-back has frame 30"), bFoundFrame30);
+			TestTrue(TEXT("frame 30 location z ~ 50"), FMath::IsNearlyEqual(Frame30Z, 50.0, 0.01));
+			TestTrue(TEXT("frame 0 location z ~ 0"), FMath::IsNearlyZero(Frame0Z, 0.01));
+		}
+	}
+
+	// An unknown control name answers failure (the handler adds a suggestNames
+	// hint to the message; the test only checks the failure).
+	{
+		TArray<TSharedPtr<FJsonValue>> Keys;
+		Keys.Add(MakeControlRigTransformKey(0.0, 0.0));
+		const TSharedPtr<FJsonObject> Response = RunControlRigHandler(
+			Registry, TEXT("set_control_rig_keys"), MakeControlRigKeysRequest(SequencePath, ActorLabel, TEXT("nope"), Keys));
+		TestTrue(TEXT("unknown control returns an object"), Response.IsValid());
+		if (Response.IsValid())
+		{
+			bool bSuccess = true;
+			Response->TryGetBoolField(TEXT("success"), bSuccess);
+			TestFalse(TEXT("unknown control name fails"), bSuccess);
+		}
+	}
+
+	// A float value into the transform control is a type error: failure, and no
+	// key is set (the handler validates every key before writing any).
+	{
+		TSharedPtr<FJsonObject> BadKey = MakeShared<FJsonObject>();
+		BadKey->SetNumberField(TEXT("frame"), 0.0);
+		BadKey->SetNumberField(TEXT("value"), 1.0);
+		TArray<TSharedPtr<FJsonValue>> Keys;
+		Keys.Add(MakeShared<FJsonValueObject>(BadKey));
+		const TSharedPtr<FJsonObject> Response = RunControlRigHandler(
+			Registry, TEXT("set_control_rig_keys"), MakeControlRigKeysRequest(SequencePath, ActorLabel, ControlName, Keys));
+		TestTrue(TEXT("wrong-typed value returns an object"), Response.IsValid());
+		if (Response.IsValid())
+		{
+			bool bSuccess = true;
+			Response->TryGetBoolField(TEXT("success"), bSuccess);
+			TestFalse(TEXT("float value into transform control fails"), bSuccess);
+		}
+	}
+
+	// Re-read frame 0 through the engine getter: the failed write above left the
+	// keyed value untouched (location z still ~ 0, not 1.0). The sequence is
+	// still open from the successful call; reopen it if anything changed.
+	{
+		const TArray<FControlRigSequencerBindingProxy> Rigs =
+			UControlRigSequencerEditorLibrary::GetControlRigs(Sequence);
+		UControlRig* Rig = Rigs.Num() > 0 ? Rigs[0].ControlRig : nullptr;
+		TestTrue(TEXT("sequence carries the control rig"), Rig != nullptr);
+		if (Rig)
+		{
+			if (ULevelSequenceEditorBlueprintLibrary::GetCurrentLevelSequence() != Sequence)
+			{
+				ULevelSequenceEditorBlueprintLibrary::OpenLevelSequence(Sequence);
+			}
+			const FFrameNumber Frame(0);
+			const FName ControlFName(*ControlName);
+			FVector Location = FVector::ZeroVector;
+			if (ControlType == TEXT("EulerTransform"))
+			{
+				Location = UControlRigSequencerEditorLibrary::GetLocalControlRigEulerTransform(
+					Sequence, Rig, ControlFName, Frame, EMovieSceneTimeUnit::DisplayRate).Location;
+			}
+			else if (ControlType == TEXT("Transform"))
+			{
+				Location = UControlRigSequencerEditorLibrary::GetLocalControlRigTransform(
+					Sequence, Rig, ControlFName, Frame, EMovieSceneTimeUnit::DisplayRate).GetLocation();
+			}
+			else if (ControlType == TEXT("TransformNoScale"))
+			{
+				Location = UControlRigSequencerEditorLibrary::GetLocalControlRigTransformNoScale(
+					Sequence, Rig, ControlFName, Frame, EMovieSceneTimeUnit::DisplayRate).Location;
+			}
+			TestTrue(TEXT("frame 0 unchanged after the failed write (location z ~ 0)"),
+				FMath::IsNearlyZero(Location.Z, 0.01));
+		}
+	}
+
+	CleanupControlRigKeysTest(Sequence, Actor);
 	return true;
 }
 
