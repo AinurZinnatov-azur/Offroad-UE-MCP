@@ -1,4 +1,5 @@
 #include "EditorHandlers.h"
+#include "DialogHandlers.h"
 #include "HandlerRegistry.h"
 #include "HandlerUtils.h"
 
@@ -1967,6 +1968,12 @@ TSharedPtr<FJsonValue> FEditorHandlers::RequestEditorShutdown(const TSharedPtr<F
 		Result->SetStringField(TEXT("error"), TEXT("Editor has dirty content or map packages; save or discard them before requesting shutdown"));
 		return MCPResult(Result);
 	}
+
+	// All checks passed; the close is scheduled below. Mark the bridge as the
+	// dialog originator so wind-down prompts ("Save Content?") keep being
+	// auto-answered by the defaults even after this handler returns and the
+	// in-flight flag is already false.
+	FDialogHandlers::NoteBridgeShutdownRequested();
 
 	if (bPIEWasActive)
 	{

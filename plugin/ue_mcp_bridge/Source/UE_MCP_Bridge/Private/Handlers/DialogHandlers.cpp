@@ -13,8 +13,10 @@
 
 // Static member definitions
 TArray<FDialogHandlers::FDialogPolicy> FDialogHandlers::Policies;
+TArray<FDialogHandlers::FDialogPolicy> FDialogHandlers::DefaultPolicies;
 FDelegateHandle FDialogHandlers::OriginalDelegateHandle;
 bool FDialogHandlers::bHookInstalled = false;
+bool FDialogHandlers::bBridgeShutdownRequested = false;
 
 void FDialogHandlers::RegisterHandlers(FMCPHandlerRegistry& Registry)
 {
@@ -51,6 +53,8 @@ void FDialogHandlers::RemoveDialogHook()
 	FCoreDelegates::ModalMessageDialog.Unbind();
 	bHookInstalled = false;
 	Policies.Empty();
+	DefaultPolicies.Empty();
+	bBridgeShutdownRequested = false;
 
 	UE_LOG(LogMCPBridge, Log, TEXT("[UE-MCP] Dialog hook removed"));
 }
@@ -65,7 +69,13 @@ void FDialogHandlers::AddDefaultPolicy(const FString& Pattern, EAppReturnType::T
 	FDialogPolicy Policy;
 	Policy.Pattern = Pattern;
 	Policy.Response = Response;
-	Policies.Add(Policy);
+	DefaultPolicies.Add(Policy);
+}
+
+void FDialogHandlers::NoteBridgeShutdownRequested()
+{
+	bBridgeShutdownRequested = true;
+	UE_LOG(LogMCPBridge, Log, TEXT("[UE-MCP] Bridge shutdown requested - dialog defaults stay armed"));
 }
 
 EAppReturnType::Type FDialogHandlers::HandleModalDialog(EAppMsgType::Type MsgType, const FText& Text, const FText& Title)
@@ -73,7 +83,14 @@ EAppReturnType::Type FDialogHandlers::HandleModalDialog(EAppMsgType::Type MsgTyp
 	FString MessageStr = Text.ToString();
 	FString TitleStr = Title.ToString();
 
-	// Check policies for a match
+	// #603: whether this modal was raised by the bridge - a handler in flight,
+	// or a shutdown the bridge itself requested (wind-down prompts like "Save
+	// Content?" can arrive after the handler that scheduled QuitEditor has
+	// returned, so the in-flight flag alone would not cover them).
+	const bool bBridgeOrigin = FMCPGameThreadExecutor::IsHandlerInFlight() || bBridgeShutdownRequested;
+
+	// Agent-set policies (set_dialog_policy) apply to every dialog: the agent
+	// asked for them explicitly.
 	for (const FDialogPolicy& Policy : Policies)
 	{
 		if (MessageStr.Contains(Policy.Pattern) || TitleStr.Contains(Policy.Pattern))
@@ -84,12 +101,28 @@ EAppReturnType::Type FDialogHandlers::HandleModalDialog(EAppMsgType::Type MsgTyp
 		}
 	}
 
+	// Default safety-net policies apply only to bridge-raised dialogs. A
+	// human's own dialog must not be auto-answered by a default: that silently
+	// eats the user's action (e.g. an overwrite confirm they wanted to see).
+	if (bBridgeOrigin)
+	{
+		for (const FDialogPolicy& Policy : DefaultPolicies)
+		{
+			if (MessageStr.Contains(Policy.Pattern) || TitleStr.Contains(Policy.Pattern))
+			{
+				UE_LOG(LogMCPBridge, Log, TEXT("[UE-MCP] Dialog auto-responded: pattern='%s' title='%s' response=%s"),
+					*Policy.Pattern, *TitleStr, *ResponseTypeToString(Policy.Response));
+				return Policy.Response;
+			}
+		}
+	}
+
 	// #603: No policy matched. If this modal was NOT raised by an in-flight
 	// bridge request, it belongs to the human (e.g. a Content Browser rename
 	// confirm) - synthesizing Cancel/No silently eats the user's action. Detach
 	// the hook momentarily and re-show the real dialog so the user can answer.
-	// The always-on safety-net policies above still auto-answer overwrite/save/
-	// shutdown prompts regardless of origin, so automation and editor-stop never hang.
+	// A bridge-requested shutdown lands here too when no default matched: the
+	// human still gets the last word instead of a synthesized answer.
 	if (!FMCPGameThreadExecutor::IsHandlerInFlight())
 	{
 		UE_LOG(LogMCPBridge, Log, TEXT("[UE-MCP] User-initiated dialog passed through (no bridge request in flight): title='%s'"), *TitleStr);
@@ -147,7 +180,7 @@ TSharedPtr<FJsonValue> FDialogHandlers::SetDialogPolicy(const TSharedPtr<FJsonOb
 			MCPSetExisted(Existed);
 			Existed->SetStringField(TEXT("pattern"), Pattern);
 			Existed->SetStringField(TEXT("response"), ResponseTypeToString(Response));
-			Existed->SetNumberField(TEXT("policyCount"), Policies.Num());
+			Existed->SetNumberField(TEXT("policyCount"), Policies.Num() + DefaultPolicies.Num());
 			return MCPResult(Existed);
 		}
 	}
@@ -171,7 +204,7 @@ TSharedPtr<FJsonValue> FDialogHandlers::SetDialogPolicy(const TSharedPtr<FJsonOb
 	MCPSetCreated(Result);
 	Result->SetStringField(TEXT("pattern"), Pattern);
 	Result->SetStringField(TEXT("response"), ResponseTypeToString(Response));
-	Result->SetNumberField(TEXT("policyCount"), Policies.Num());
+	Result->SetNumberField(TEXT("policyCount"), Policies.Num() + DefaultPolicies.Num());
 
 	// Rollback: clear_dialog_policy with same pattern
 	TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
@@ -185,21 +218,25 @@ TSharedPtr<FJsonValue> FDialogHandlers::ClearDialogPolicy(const TSharedPtr<FJson
 {
 	auto Result = MCPSuccess();
 
+	// Sees both groups: an agent may want to switch a startup default off
+	// (e.g. stop auto-declining "already exists") without restarting the editor.
 	FString Pattern = OptionalString(Params, TEXT("pattern"));
 	if (!Pattern.IsEmpty())
 	{
 		int32 Removed = Policies.RemoveAll([&Pattern](const FDialogPolicy& P) { return P.Pattern == Pattern; });
+		Removed += DefaultPolicies.RemoveAll([&Pattern](const FDialogPolicy& P) { return P.Pattern == Pattern; });
 		Result->SetStringField(TEXT("pattern"), Pattern);
 		Result->SetNumberField(TEXT("removed"), Removed);
 	}
 	else
 	{
-		int32 Count = Policies.Num();
+		int32 Count = Policies.Num() + DefaultPolicies.Num();
 		Policies.Empty();
+		DefaultPolicies.Empty();
 		Result->SetNumberField(TEXT("removed"), Count);
 	}
 
-	Result->SetNumberField(TEXT("policyCount"), Policies.Num());
+	Result->SetNumberField(TEXT("policyCount"), Policies.Num() + DefaultPolicies.Num());
 
 	return MCPResult(Result);
 }
@@ -208,17 +245,28 @@ TSharedPtr<FJsonValue> FDialogHandlers::GetDialogPolicy(const TSharedPtr<FJsonOb
 {
 	auto Result = MCPSuccess();
 
+	// Both groups, agent-set entries first, each tagged so a caller can tell
+	// which group will answer a dialog: defaults only when the bridge raised it.
 	TArray<TSharedPtr<FJsonValue>> PoliciesArray;
 	for (const FDialogPolicy& Policy : Policies)
 	{
 		TSharedPtr<FJsonObject> P = MakeShared<FJsonObject>();
 		P->SetStringField(TEXT("pattern"), Policy.Pattern);
 		P->SetStringField(TEXT("response"), ResponseTypeToString(Policy.Response));
+		P->SetBoolField(TEXT("default"), false);
+		PoliciesArray.Add(MakeShared<FJsonValueObject>(P));
+	}
+	for (const FDialogPolicy& Policy : DefaultPolicies)
+	{
+		TSharedPtr<FJsonObject> P = MakeShared<FJsonObject>();
+		P->SetStringField(TEXT("pattern"), Policy.Pattern);
+		P->SetStringField(TEXT("response"), ResponseTypeToString(Policy.Response));
+		P->SetBoolField(TEXT("default"), true);
 		PoliciesArray.Add(MakeShared<FJsonValueObject>(P));
 	}
 
 	Result->SetArrayField(TEXT("policies"), PoliciesArray);
-	Result->SetNumberField(TEXT("count"), Policies.Num());
+	Result->SetNumberField(TEXT("count"), PoliciesArray.Num());
 	Result->SetBoolField(TEXT("hookInstalled"), bHookInstalled);
 
 	return MCPResult(Result);
