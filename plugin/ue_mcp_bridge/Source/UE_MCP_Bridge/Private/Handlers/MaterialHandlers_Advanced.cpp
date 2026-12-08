@@ -388,6 +388,7 @@ TSharedPtr<FJsonValue> FMaterialHandlers::BuildMaterialGraph(const TSharedPtr<FJ
 			if (!In) continue;
 			In->Expression = *Found;
 			In->OutputIndex = (int32)(*ConnObj)->GetNumberField(TEXT("outputIndex"));
+			ClearPropertyUseConstant(Material->GetEditorOnlyData(), Prop);
 			++Connections;
 		}
 	}

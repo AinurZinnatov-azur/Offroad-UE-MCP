@@ -1,3 +1,4 @@
+// Portions adapted from Monolith (MIT, github.com/tumourlove/monolith).
 #include "MaterialHandlers.h"
 #include "UE_MCP_BridgeModule.h"
 #include "HandlerRegistry.h"
@@ -340,6 +341,52 @@ FExpressionInput* FMaterialHandlers::GetMaterialPropertyInput(
 	case MP_PixelDepthOffset:     return &EditorOnlyData->PixelDepthOffset;
 	case MP_ShadingModel:         return &EditorOnlyData->ShadingModelFromMaterialExpression;
 	default:                      return nullptr;
+	}
+}
+
+// A material output that was never wired in the editor keeps UseConstant=1 on
+// its FMaterialInput, and the compiler (FVectorMaterialInput::CompileWithDefault,
+// MaterialShared.cpp) then emits the constant even though an expression is
+// connected. The material editor clears the flag in
+// UMaterialGraphNode_Root::UpdateInputUseConstant when it links a root pin;
+// scripted connects do not. This mirrors the editor's per-property switch for
+// the "connected" case.
+void FMaterialHandlers::ClearPropertyUseConstant(
+	UMaterialEditorOnlyData* EditorOnlyData,
+	EMaterialProperty Property)
+{
+	if (!EditorOnlyData)
+	{
+		return;
+	}
+	switch (Property)
+	{
+	case MP_EmissiveColor:       EditorOnlyData->EmissiveColor.UseConstant = 0; break;
+	case MP_Opacity:             EditorOnlyData->Opacity.UseConstant = 0; break;
+	case MP_OpacityMask:         EditorOnlyData->OpacityMask.UseConstant = 0; break;
+	case MP_BaseColor:           EditorOnlyData->BaseColor.UseConstant = 0; break;
+	case MP_Metallic:            EditorOnlyData->Metallic.UseConstant = 0; break;
+	case MP_Specular:            EditorOnlyData->Specular.UseConstant = 0; break;
+	case MP_Roughness:           EditorOnlyData->Roughness.UseConstant = 0; break;
+	case MP_Anisotropy:          EditorOnlyData->Anisotropy.UseConstant = 0; break;
+	case MP_Normal:              EditorOnlyData->Normal.UseConstant = 0; break;
+	case MP_Tangent:             EditorOnlyData->Tangent.UseConstant = 0; break;
+	case MP_WorldPositionOffset: EditorOnlyData->WorldPositionOffset.UseConstant = 0; break;
+	case MP_Displacement:        EditorOnlyData->Displacement.UseConstant = 0; break;
+	case MP_SubsurfaceColor:     EditorOnlyData->SubsurfaceColor.UseConstant = 0; break;
+	case MP_CustomData0:         EditorOnlyData->ClearCoat.UseConstant = 0; break;
+	case MP_CustomData1:         EditorOnlyData->ClearCoatRoughness.UseConstant = 0; break;
+	case MP_AmbientOcclusion:    EditorOnlyData->AmbientOcclusion.UseConstant = 0; break;
+	case MP_Refraction:          EditorOnlyData->Refraction.UseConstant = 0; break;
+	case MP_PixelDepthOffset:    EditorOnlyData->PixelDepthOffset.UseConstant = 0; break;
+	case MP_SurfaceThickness:    EditorOnlyData->SurfaceThickness.UseConstant = 0; break;
+	default:
+		if (Property >= MP_CustomizedUVs0 && Property <= MP_CustomizedUVs7)
+		{
+			EditorOnlyData->CustomizedUVs[Property - MP_CustomizedUVs0].UseConstant = 0;
+		}
+		// MP_ShadingModel / MP_FrontMaterial / MP_MaterialAttributes carry no constant.
+		break;
 	}
 }
 
@@ -821,6 +868,7 @@ TSharedPtr<FJsonValue> FMaterialHandlers::SetMaterialBaseColor(const TSharedPtr<
 	if (UMaterialEditorOnlyData* EOD = Material->GetEditorOnlyData())
 	{
 		EOD->BaseColor.Connect(0, ColorExpression);
+		ClearPropertyUseConstant(EOD, MP_BaseColor);
 	}
 
 	Material->PostEditChange();
@@ -2578,28 +2626,48 @@ TSharedPtr<FJsonValue> FMaterialHandlers::CreateMaterialSimple(const TSharedPtr<
 		(*ColorObj)->TryGetNumberField(TEXT("g"), G);
 		(*ColorObj)->TryGetNumberField(TEXT("b"), B);
 		UMaterialExpressionConstant3Vector* C = AddConstant3(R, G, B);
-		if (EOD) EOD->BaseColor.Connect(0, C);
+		if (EOD)
+		{
+			EOD->BaseColor.Connect(0, C);
+			ClearPropertyUseConstant(EOD, MP_BaseColor);
+		}
 	}
 	double Roughness = -1, Metallic = -1, Specular = -1, Emissive = -1;
 	if (Params->TryGetNumberField(TEXT("roughness"), Roughness))
 	{
 		UMaterialExpressionConstant* Expr = AddConstant(Roughness);
-		if (EOD) EOD->Roughness.Connect(0, Expr);
+		if (EOD)
+		{
+			EOD->Roughness.Connect(0, Expr);
+			ClearPropertyUseConstant(EOD, MP_Roughness);
+		}
 	}
 	if (Params->TryGetNumberField(TEXT("metallic"), Metallic))
 	{
 		UMaterialExpressionConstant* Expr = AddConstant(Metallic);
-		if (EOD) EOD->Metallic.Connect(0, Expr);
+		if (EOD)
+		{
+			EOD->Metallic.Connect(0, Expr);
+			ClearPropertyUseConstant(EOD, MP_Metallic);
+		}
 	}
 	if (Params->TryGetNumberField(TEXT("specular"), Specular))
 	{
 		UMaterialExpressionConstant* Expr = AddConstant(Specular);
-		if (EOD) EOD->Specular.Connect(0, Expr);
+		if (EOD)
+		{
+			EOD->Specular.Connect(0, Expr);
+			ClearPropertyUseConstant(EOD, MP_Specular);
+		}
 	}
 	if (Params->TryGetNumberField(TEXT("emissive"), Emissive))
 	{
 		UMaterialExpressionConstant3Vector* Expr = AddConstant3(Emissive, Emissive, Emissive);
-		if (EOD) EOD->EmissiveColor.Connect(0, Expr);
+		if (EOD)
+		{
+			EOD->EmissiveColor.Connect(0, Expr);
+			ClearPropertyUseConstant(EOD, MP_EmissiveColor);
+		}
 	}
 
 	// Usage flags

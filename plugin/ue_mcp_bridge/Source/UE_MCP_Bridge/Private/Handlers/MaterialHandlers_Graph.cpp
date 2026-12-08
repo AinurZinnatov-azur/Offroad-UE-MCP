@@ -94,6 +94,7 @@ TSharedPtr<FJsonValue> FMaterialHandlers::ConnectTextureToMaterial(const TShared
 	if (FExpressionInput* PropertyInput = GetMaterialPropertyInput(EditorOnlyData, MatProperty))
 	{
 		PropertyInput->Connect(0, TextureSampleExpr);
+		ClearPropertyUseConstant(EditorOnlyData, MatProperty);
 	}
 
 	Material->PostEditChange();
@@ -353,6 +354,7 @@ TSharedPtr<FJsonValue> FMaterialHandlers::ConnectToMaterialProperty(const TShare
 	}
 
 	PropertyInput->Connect(OutputIndex, Expression);
+	ClearPropertyUseConstant(EditorOnlyData, MatProperty);
 
 	Material->PostEditChange();
 	Material->MarkPackageDirty();

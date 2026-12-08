@@ -12,6 +12,7 @@ public class UE_MCP_Bridge : ModuleRules
 	// Private/Tests/BridgeProtocolTests.cpp: same reason.
 	// Private/Handlers/WidgetHandlers_Capture.cpp: same reason.
 	// Private/Tests/PythonResultVariableTests.cpp: same reason.
+	// Private/Tests/MaterialUseConstantTests.cpp: same reason.
 	public UE_MCP_Bridge(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = ModuleRules.PCHUsageMode.UseExplicitOrSharedPCHs;

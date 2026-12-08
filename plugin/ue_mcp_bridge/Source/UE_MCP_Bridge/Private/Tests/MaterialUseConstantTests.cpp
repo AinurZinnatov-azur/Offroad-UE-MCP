@@ -1,0 +1,153 @@
+// Coverage for connect_to_material_property clearing UseConstant on the
+// material output it wires.
+//
+// A material output that was never wired in the material editor keeps
+// UseConstant=1 on its FMaterialInput, and the shader compiler then emits the
+// constant instead of the connected expression
+// (FVectorMaterialInput::CompileWithDefault checks UseConstant first). The
+// handler clears the flag after connecting, the way
+// UMaterialGraphNode_Root::UpdateInputUseConstant does when the editor links
+// a root pin.
+//
+// The material exists only in memory under /Game/__UEMCPTest/ (Global
+// Constraints): nothing is written to disk or saved, and cleanup marks the
+// package garbage with its dirty flag cleared instead of calling
+// ObjectTools::ForceDeleteObjects, which crashes the editor on unsaved assets.
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+#include "HandlerRegistry.h"
+#include "Handlers/MaterialHandlers.h"
+#include "Misc/AutomationTest.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialExpressionConstant3Vector.h"
+#include "UObject/Package.h"
+#include "UObject/UObjectGlobals.h"
+
+namespace
+{
+	// Marks the test material's package garbage with the dirty flag cleared so
+	// the next GC unloads it without a save prompt (Global Constraints).
+	void MarkTestMaterialPackageGarbage(UMaterial* Material)
+	{
+		if (!Material)
+		{
+			return;
+		}
+		UPackage* Package = Material->GetPackage();
+		if (!Package || Package->HasAnyFlags(RF_ClassDefaultObject))
+		{
+			return;
+		}
+		Package->SetDirtyFlag(false);
+		Package->MarkAsGarbage();
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMaterialConnectToPropertyClearsUseConstantTest,
+	"UE.MCP.Material.ConnectToProperty.ClearsUseConstant",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMaterialConnectToPropertyClearsUseConstantTest::RunTest(const FString& Parameters)
+{
+	UPackage* Package = CreatePackage(TEXT("/Game/__UEMCPTest/M_UseConstant"));
+	TestNotNull(TEXT("test package created"), Package);
+	if (!Package)
+	{
+		return true;
+	}
+
+	UMaterial* Material = NewObject<UMaterial>(Package, TEXT("M_UseConstant"));
+	TestNotNull(TEXT("test material created"), Material);
+	if (!Material)
+	{
+		return true;
+	}
+
+	UMaterialEditorOnlyData* EOD = Material->GetEditorOnlyData();
+	TestNotNull(TEXT("test material has editor-only data"), EOD);
+	if (!EOD)
+	{
+		MarkTestMaterialPackageGarbage(Material);
+		return true;
+	}
+
+	// An expression in the collection plus a UseConstant=1 output: the state a
+	// material that was never wired through the editor comes in with.
+	UMaterialExpressionConstant3Vector* Expr =
+		NewObject<UMaterialExpressionConstant3Vector>(Material, TEXT("UEMCP_WPO_Constant"));
+	TestNotNull(TEXT("test expression created"), Expr);
+	if (!Expr)
+	{
+		MarkTestMaterialPackageGarbage(Material);
+		return true;
+	}
+	Material->GetExpressionCollection().AddExpression(Expr);
+	EOD->WorldPositionOffset.UseConstant = 1;
+
+	FMCPHandlerRegistry Registry;
+	FMaterialHandlers::RegisterHandlers(Registry);
+
+	const FString MaterialPath = Material->GetPathName();
+
+	auto RunConnect = [this, &Registry, &MaterialPath]() -> TSharedPtr<FJsonObject>
+	{
+		TSharedPtr<FJsonObject> Request = MakeShared<FJsonObject>();
+		Request->SetStringField(TEXT("materialPath"), MaterialPath);
+		Request->SetStringField(TEXT("expressionName"), TEXT("UEMCP_WPO_Constant"));
+		Request->SetStringField(TEXT("property"), TEXT("WorldPositionOffset"));
+		const TSharedPtr<FJsonValue> Response =
+			Registry.ExecuteHandler(TEXT("connect_to_material_property"), Request);
+		TestTrue(TEXT("connect returns an object"), Response.IsValid() && Response->Type == EJson::Object);
+		if (Response.IsValid() && Response->Type == EJson::Object)
+		{
+			return Response->AsObject();
+		}
+		return nullptr;
+	};
+
+	// Round 1: the first connect wires the expression and clears the flag.
+	{
+		const TSharedPtr<FJsonObject> Result = RunConnect();
+		TestTrue(TEXT("round 1 connect response"), Result.IsValid());
+		if (Result.IsValid())
+		{
+			TestTrue(TEXT("round 1 connect succeeds"), Result->GetBoolField(TEXT("success")));
+		}
+		TestTrue(TEXT("round 1 wires the WPO input to the expression"), EOD->WorldPositionOffset.Expression == Expr);
+		TestEqual(TEXT("round 1 connect clears UseConstant"), static_cast<int32>(EOD->WorldPositionOffset.UseConstant), 0);
+	}
+
+	// Round 2: disconnect, re-arm UseConstant, reconnect. The compile link must
+	// survive a disconnect/reconnect cycle (Review Focus).
+	TSharedPtr<FJsonObject> DisconnectRequest = MakeShared<FJsonObject>();
+	DisconnectRequest->SetStringField(TEXT("materialPath"), MaterialPath);
+	DisconnectRequest->SetStringField(TEXT("property"), TEXT("WorldPositionOffset"));
+	const TSharedPtr<FJsonValue> DisconnectResponse =
+		Registry.ExecuteHandler(TEXT("disconnect_material_property"), DisconnectRequest);
+	TestTrue(TEXT("disconnect returns an object"), DisconnectResponse.IsValid() && DisconnectResponse->Type == EJson::Object);
+	if (DisconnectResponse.IsValid() && DisconnectResponse->Type == EJson::Object)
+	{
+		TestTrue(TEXT("disconnect succeeds"), DisconnectResponse->AsObject()->GetBoolField(TEXT("success")));
+	}
+	TestNull(TEXT("disconnect clears the WPO expression"), EOD->WorldPositionOffset.Expression);
+
+	EOD->WorldPositionOffset.UseConstant = 1;
+
+	{
+		const TSharedPtr<FJsonObject> Result = RunConnect();
+		TestTrue(TEXT("round 2 connect response"), Result.IsValid());
+		if (Result.IsValid())
+		{
+			TestTrue(TEXT("round 2 connect succeeds"), Result->GetBoolField(TEXT("success")));
+		}
+		TestTrue(TEXT("round 2 re-wires the WPO input to the expression"), EOD->WorldPositionOffset.Expression == Expr);
+		TestEqual(TEXT("round 2 reconnect clears UseConstant"), static_cast<int32>(EOD->WorldPositionOffset.UseConstant), 0);
+	}
+
+	MarkTestMaterialPackageGarbage(Material);
+	return true;
+}
+
+#endif
