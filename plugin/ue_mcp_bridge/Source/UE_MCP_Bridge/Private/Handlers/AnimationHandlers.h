@@ -14,8 +14,8 @@
  *  Global Constraints pagination added to the unbounded lists; every write
  *  carries the affected state re-read after the write.
  *  Reads defined in AnimationHandlers_Read.cpp, writes in
- *  AnimationHandlers_Write.cpp, the Control Rig graph and hierarchy of task 8
- *  in AnimationHandlers_ControlRig.cpp; all register through
+ *  AnimationHandlers_Write.cpp, the Control Rig graph and hierarchy in
+ *  AnimationHandlers_ControlRig.cpp; all register through
  *  RegisterHandlers. */
 class FAnimationHandlers
 {
@@ -43,7 +43,7 @@ private:
 	static TSharedPtr<FJsonValue> HandleSetBoneTrackKeys(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> HandleCopyBonePoseBetweenSequences(const TSharedPtr<FJsonObject>& Params);
 
-	// Control Rig graph and hierarchy implementations (task 8), in
+	// Control Rig graph and hierarchy implementations, in
 	// AnimationHandlers_ControlRig.cpp
 	static TSharedPtr<FJsonValue> HandleGetControlRigInfo(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> HandleGetControlRigVariables(const TSharedPtr<FJsonObject>& Params);

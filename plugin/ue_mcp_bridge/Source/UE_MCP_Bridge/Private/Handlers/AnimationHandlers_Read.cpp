@@ -93,8 +93,8 @@ void FAnimationHandlers::RegisterHandlers(FMCPHandlerRegistry& Registry)
 	Registry.RegisterHandler(TEXT("remove_curve"), &HandleRemoveCurve);
 	Registry.RegisterHandler(TEXT("set_bone_track_keys"), &HandleSetBoneTrackKeys);
 	Registry.RegisterHandler(TEXT("copy_bone_pose_between_sequences"), &HandleCopyBonePoseBetweenSequences);
-	// The Control Rig graph and hierarchy actions (phase 2, task 8); the
-	// implementations live in AnimationHandlers_ControlRig.cpp.
+	// The Control Rig graph and hierarchy actions; the implementations live
+	// in AnimationHandlers_ControlRig.cpp.
 	Registry.RegisterHandler(TEXT("get_control_rig_info"), &HandleGetControlRigInfo);
 	Registry.RegisterHandler(TEXT("get_control_rig_variables"), &HandleGetControlRigVariables);
 	Registry.RegisterHandler(TEXT("get_control_rig_graph"), &HandleGetControlRigGraph);

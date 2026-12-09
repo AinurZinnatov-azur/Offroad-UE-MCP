@@ -26,7 +26,7 @@ export const animationTool: ToolDef = categoryTool(
     add_control_rig_node: bp("Add a rig unit node to a Control Rig graph from a struct path, e.g. /Script/ControlRig.RigUnit_SetTransform. Returns the new node with its position and pins. Params: assetPath, structPath, nodeName?, positionX? = 0, positionY? = 0, methodName? = 'Execute', pinDefaults? ({pinName: value}), graphName?", "add_control_rig_node"),
     remove_control_rig_node: bp("Remove a node and its links from a Control Rig graph. Returns removedLinkCount, nodeCount, linkCount and nodeExists. Params: assetPath, nodeName, graphName?", "remove_control_rig_node"),
     set_control_rig_pin_default: bp("Set the default value of an existing pin, in UE text import format (1.5, true, (X=1,Y=2,Z=3), (Type=Bone,Name=\"root\")). Returns oldValue, newValue and the re-read pin. Params: assetPath, pinPath (NodeName.PinName), value, graphName?, resizeArrays? = true", "set_control_rig_pin_default"),
-    connect_control_rig_pins: bp("Link two pins of a Control Rig graph by dot-notation paths, sourcePin being the output side. Returns the re-read link state. Params: assetPath, sourcePin, targetPin", "connect_control_rig_pins"),
+    connect_control_rig_pins: bp("Link two pins of a Control Rig graph by dot-notation paths, sourcePin being the output side. Returns the re-read link state. Params: assetPath, sourcePin, targetPin, graphName?", "connect_control_rig_pins"),
     break_control_rig_link: bp("Break one link (sourcePin + targetPin) or every link of one pin (pin). Returns brokenLinks and the re-read linkCount. Params: assetPath, sourcePin?, targetPin?, pin?, graphName?", "break_control_rig_link"),
   },
   undefined,

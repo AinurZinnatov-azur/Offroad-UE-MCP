@@ -1,14 +1,13 @@
 // Portions adapted from Monolith (MIT, github.com/tumourlove/monolith).
 //
-// Control Rig graph and hierarchy handlers for the animation category
-// (phase 2, task 8 of the Monolith port plan). The two reads come from
-// MonolithAnimationActions.cpp (HandleGetControlRigInfo,
+// Control Rig graph and hierarchy handlers for the animation category. The
+// two reads come from MonolithAnimationActions.cpp (HandleGetControlRigInfo,
 // HandleGetControlRigVariables) and the graph edits from
 // MonolithControlRigWriteActions.cpp. The Handle* names and the Monolith
 // field sets are kept, camelCased to the bridge convention, and the Monolith
 // result convert became MCPSuccess/MCPError.
 //
-// Two UE 5.5 fixes over the Monolith sources, as the phase-2 spec asks:
+// Two UE 5.5 fixes over the Monolith sources:
 //   - Monolith includes ControlRigBlueprintLegacy.h; 5.5 carries the class in
 //     ControlRigBlueprint.h (ControlRigDeveloper/Public).
 //   - Monolith reaches the RigVM client through
@@ -18,7 +17,7 @@
 //     already exposes GetRigVMClient(), GetDefaultModel(), GetAllModels() and
 //     GetOrCreateController(). The calls go straight through the blueprint.
 //
-// get_control_rig_graph answers the two shapes the plan asks for: without
+// get_control_rig_graph answers two shapes: without
 // nodeName it is the node list {name, type, pinCount} paginated by
 // maxResults/offset, with nodeName it is the pin list of that one node
 // {name, direction, cppType, default, linkedTo[]}. Every write opens an
@@ -159,7 +158,7 @@ namespace
 		}
 	}
 
-	/** One pin as the plan asks for it: {name, direction, cppType, default,
+	/** One pin in the response shape: {name, direction, cppType, default,
 	 *  linkedTo[]}, plus the pin path the write actions take and the sub-pins
 	 *  of a struct pin. */
 	TSharedPtr<FJsonObject> MCPAnimCRSerializePin(URigVMPin* Pin)
@@ -561,14 +560,19 @@ TSharedPtr<FJsonValue> FAnimationHandlers::HandleAddControlRigNode(const TShared
 			}
 
 			// Same guard as above: SetPinDefaultValue reports a missing pin
-			// through the script exception handler.
-			if (!Graph->FindPin(PinPath)
-				|| !Controller->SetPinDefaultValue(PinPath, Value, /*bResizeArrays=*/true, /*bSetupUndoRedo=*/true))
+			// through the script exception handler. The reason follows whether
+			// the pin is there, not the JSON type of the value: a pin that
+			// exists and still refuses the text was rejected, a pin that is
+			// absent was never found.
+			URigVMPin* AddedPin = Graph->FindPin(PinPath);
+			const bool bDefaultSet = AddedPin
+				&& Controller->SetPinDefaultValue(PinPath, Value, /*bResizeArrays=*/true, /*bSetupUndoRedo=*/true);
+			if (!bDefaultSet)
 			{
 				auto Failed = MakeShared<FJsonObject>();
 				Failed->SetStringField(TEXT("pinPath"), PinPath);
 				Failed->SetStringField(TEXT("reason"),
-					KeyValue.Value->Type == EJson::String && Graph->FindPin(PinPath)
+					AddedPin
 						? TEXT("the pin rejected this text-import value")
 						: TEXT("pin not found on the new node"));
 				FailedPinDefaults.Add(MakeShared<FJsonValueObject>(Failed));
@@ -767,7 +771,7 @@ TSharedPtr<FJsonValue> FAnimationHandlers::HandleSetControlRigPinDefault(const T
 
 // connect_control_rig_pins -- link two pins by their dot-notation paths
 // (NodeName.PinName). Params: assetPath, sourcePin (output side), targetPin
-// (input side).
+// (input side), graphName?.
 TSharedPtr<FJsonValue> FAnimationHandlers::HandleConnectControlRigPins(const TSharedPtr<FJsonObject>& Params)
 {
 	FString AssetPath;
@@ -776,6 +780,7 @@ TSharedPtr<FJsonValue> FAnimationHandlers::HandleConnectControlRigPins(const TSh
 	if (auto Err = RequireString(Params, TEXT("sourcePin"), SourcePin)) return Err;
 	FString TargetPin;
 	if (auto Err = RequireString(Params, TEXT("targetPin"), TargetPin)) return Err;
+	const FString GraphName = OptionalString(Params, TEXT("graphName"));
 
 	FString Error;
 	UControlRigBlueprint* CRB = MCPAnimCRLoadBlueprint(AssetPath, Error);
@@ -784,7 +789,7 @@ TSharedPtr<FJsonValue> FAnimationHandlers::HandleConnectControlRigPins(const TSh
 		return MCPError(Error);
 	}
 
-	URigVMGraph* Graph = MCPAnimCRResolveGraph(CRB, /*GraphName=*/TEXT(""), Error);
+	URigVMGraph* Graph = MCPAnimCRResolveGraph(CRB, GraphName, Error);
 	if (!Graph)
 	{
 		return MCPError(Error);
