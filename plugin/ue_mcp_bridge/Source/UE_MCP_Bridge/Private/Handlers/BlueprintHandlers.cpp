@@ -147,6 +147,11 @@ void FBlueprintHandlers::RegisterHandlers(FMCPHandlerRegistry& Registry)
 	Registry.RegisterHandler(TEXT("connect_pins_batch"), &ConnectPinsBatch);
 	Registry.RegisterHandler(TEXT("set_node_position"), &SetNodePosition);
 	Registry.RegisterHandler(TEXT("auto_layout_graph"), &AutoLayoutGraph);
+
+	// Phase 3 (plan 2026-12-09, task 4): read-only graph search + variable
+	// reference audit, adapted from Monolith.
+	Registry.RegisterHandler(TEXT("search_blueprint_nodes"), &SearchBlueprintNodes);
+	Registry.RegisterHandler(TEXT("find_variable_references"), &FindVariableReferences);
 }
 
 // ---------------------------------------------------------------------------

@@ -1,3 +1,4 @@
+// Portions adapted from Monolith (MIT, github.com/tumourlove/monolith).
 // Split from BlueprintHandlers.cpp to keep that file under 3k lines.
 // All functions below are still members of FBlueprintHandlers - this file
 // is a translation-unit partition, not a new class. The original registers
@@ -2211,5 +2212,394 @@ TSharedPtr<FJsonValue> FBlueprintHandlers::AutoLayoutGraph(const TSharedPtr<FJso
 	Result->SetStringField(TEXT("graphName"), GraphName);
 	Result->SetNumberField(TEXT("repositioned"), Repositioned);
 	Result->SetNumberField(TEXT("columns"), Buckets.Num());
+	return MCPResult(Result);
+}
+
+// ---------------------------------------------------------------------------
+// Phase 3 (plan 2026-12-09, task 4): search_blueprint_nodes and
+// find_variable_references, adapted from Monolith's HandleSearchNodes /
+// HandleFindVariableReferences (MonolithBlueprintActions.cpp), plus the two
+// shared helpers declared in BlueprintHandlers_Internal.h for the tasks that
+// follow (pin surgery, variable type, components).
+// ---------------------------------------------------------------------------
+
+FString ClassifyGraphType(const UBlueprint* Blueprint, const UEdGraph* Graph)
+{
+	if (!Blueprint || !Graph)
+	{
+		return TEXT("unknown");
+	}
+	if (Blueprint->UbergraphPages.Contains(Graph))
+	{
+		return TEXT("event");
+	}
+	if (Blueprint->FunctionGraphs.Contains(Graph))
+	{
+		return TEXT("function");
+	}
+	if (Blueprint->MacroGraphs.Contains(Graph))
+	{
+		return TEXT("macro");
+	}
+	// Not in the plan's five-value list, but a real top-level kind: every BP
+	// with an event dispatcher owns one. Folding it into "macro"/"event"
+	// would report a wrong answer on a common graph.
+	if (Blueprint->DelegateSignatureGraphs.Contains(Graph))
+	{
+		return TEXT("delegate_signature");
+	}
+	for (const FBPInterfaceDescription& Iface : Blueprint->ImplementedInterfaces)
+	{
+		if (Iface.Graphs.Contains(Graph))
+		{
+			return TEXT("interface");
+		}
+	}
+	// Nested graphs (collapsed-graph composites, macro-instance internals)
+	// live in no top-level array; their outer chain points at the parent.
+	for (const UObject* Outer = Graph->GetOuter(); Outer; Outer = Outer->GetOuter())
+	{
+		if (Cast<UEdGraph>(Outer))
+		{
+			return TEXT("collapsed");
+		}
+	}
+	return TEXT("unknown");
+}
+
+UEdGraphPin* FindPinForEdit(UEdGraphNode* Node, const FString& PinName, FString& OutError)
+{
+	OutError.Reset();
+	if (!Node)
+	{
+		OutError = TEXT("Node is null");
+		return nullptr;
+	}
+
+	// Pass 1: exact match. Pass 2: case-insensitive fallback (callers type
+	// "exec" as often as "Exec").
+	for (UEdGraphPin* Pin : Node->Pins)
+	{
+		if (Pin && Pin->PinName.ToString() == PinName)
+		{
+			return Pin;
+		}
+	}
+	const FString PinNameLower = PinName.ToLower();
+	for (UEdGraphPin* Pin : Node->Pins)
+	{
+		if (Pin && Pin->PinName.ToString().ToLower() == PinNameLower)
+		{
+			return Pin;
+		}
+	}
+
+	// Miss: enumerate what the node actually offers, capped per the fork's
+	// "up to 20 available names" error contract.
+	TArray<FString> Names;
+	for (const UEdGraphPin* Pin : Node->Pins)
+	{
+		if (Pin && !Pin->bHidden)
+		{
+			Names.Add(Pin->PinName.ToString());
+		}
+	}
+	if (Names.Num() > 20)
+	{
+		Names.SetNum(20);
+		Names.Add(TEXT("..."));
+	}
+	OutError = FString::Printf(TEXT("Pin not found: %s on node %s. Available pins: %s"),
+		*PinName,
+		*Node->GetNodeTitle(ENodeTitleType::FullTitle).ToString(),
+		*FString::Join(Names, TEXT(", ")));
+	return nullptr;
+}
+
+// One search match: which node, in which graph, and which surface hit.
+// matchedOn is comma-joined surfaces ("title", "class", "function",
+// "pin:<name>") because a query routinely hits two at once.
+TSharedPtr<FJsonValue> FBlueprintHandlers::SearchBlueprintNodes(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (auto Err = RequireStringAlt(Params, TEXT("blueprintPath"), TEXT("assetPath"), AssetPath)) return Err;
+	FString Query;
+	if (auto Err = RequireString(Params, TEXT("query"), Query)) return Err;
+	const FString GraphName = OptionalString(Params, TEXT("graphName"), TEXT(""));
+	const int32 Offset = FMath::Max(0, OptionalInt(Params, TEXT("offset"), 0));
+	const int32 MaxResults = FMath::Clamp(OptionalInt(Params, TEXT("maxResults"), 50), 1, 500);
+
+	UBlueprint* Blueprint = LoadBlueprint(AssetPath);
+	if (!Blueprint)
+	{
+		return MCPError(FString::Printf(TEXT("Blueprint not found: %s"), *AssetPath));
+	}
+
+	// Full recursive enumeration (GetAllGraphs) so nodes inside collapsed
+	// composites, macro internals, and interface graphs are all searchable -
+	// a top-level-only walk turns "no matches" into a false deletion-safety
+	// signal.
+	TArray<UEdGraph*> AllGraphs;
+	if (!GraphName.IsEmpty())
+	{
+		UEdGraph* Only = FindGraph(Blueprint, GraphName);
+		if (!Only)
+		{
+			return MCPError(FString::Printf(TEXT("Graph not found: %s"), *GraphName));
+		}
+		AllGraphs.Add(Only);
+	}
+	else
+	{
+		Blueprint->GetAllGraphs(AllGraphs);
+	}
+
+	const FString QueryLower = Query.ToLower();
+	TArray<TSharedPtr<FJsonValue>> Matches;
+	TSet<const UEdGraph*> Visited; // GetAllGraphs can surface a graph twice
+	for (UEdGraph* Graph : AllGraphs)
+	{
+		if (!Graph || Visited.Contains(Graph))
+		{
+			continue;
+		}
+		Visited.Add(Graph);
+
+		const FString GraphType = ClassifyGraphType(Blueprint, Graph);
+		const FString GraphLabel = Graph->GetName();
+		for (UEdGraphNode* Node : Graph->Nodes)
+		{
+			if (!Node)
+			{
+				continue;
+			}
+
+			const FString Title = Node->GetNodeTitle(ENodeTitleType::FullTitle).ToString();
+			const FString ClassName = Node->GetClass()->GetName();
+			FString FuncName;
+			if (UK2Node_CallFunction* CallNode = Cast<UK2Node_CallFunction>(Node))
+			{
+				FuncName = CallNode->FunctionReference.GetMemberName().ToString();
+			}
+
+			// String-typed pin defaults are how timer/delegate targets are
+			// bound (K2_SetTimer FunctionName="...") - a node search that
+			// cannot see them reads as "nobody calls this". Match input-pin
+			// defaults too and report which pin hit.
+			FString MatchedPin;
+			for (UEdGraphPin* Pin : Node->Pins)
+			{
+				if (!Pin || Pin->Direction != EGPD_Input)
+				{
+					continue;
+				}
+				const FString Default = !Pin->DefaultValue.IsEmpty()
+					? Pin->DefaultValue
+					: Pin->DefaultTextValue.ToString();
+				if (!Default.IsEmpty() && Default.ToLower().Contains(QueryLower))
+				{
+					MatchedPin = Pin->PinName.ToString();
+					break;
+				}
+			}
+
+			TArray<FString> MatchedOn;
+			if (Title.ToLower().Contains(QueryLower))
+			{
+				MatchedOn.Add(TEXT("title"));
+			}
+			if (ClassName.ToLower().Contains(QueryLower))
+			{
+				MatchedOn.Add(TEXT("class"));
+			}
+			if (FuncName.ToLower().Contains(QueryLower))
+			{
+				MatchedOn.Add(TEXT("function"));
+			}
+			if (!MatchedPin.IsEmpty())
+			{
+				MatchedOn.Add(FString::Printf(TEXT("pin:%s"), *MatchedPin));
+			}
+			if (MatchedOn.Num() == 0)
+			{
+				continue;
+			}
+
+			TSharedPtr<FJsonObject> NodeObj = MakeShared<FJsonObject>();
+			NodeObj->SetStringField(TEXT("nodeId"), Node->NodeGuid.ToString());
+			NodeObj->SetStringField(TEXT("title"), Title);
+			NodeObj->SetStringField(TEXT("class"), ClassName);
+			NodeObj->SetStringField(TEXT("graph"), GraphLabel);
+			NodeObj->SetStringField(TEXT("graphType"), GraphType);
+			NodeObj->SetStringField(TEXT("matchedOn"), FString::Join(MatchedOn, TEXT(",")));
+			Matches.Add(MakeShared<FJsonValueObject>(NodeObj));
+		}
+	}
+
+	const int32 TotalMatched = Matches.Num();
+	TArray<TSharedPtr<FJsonValue>> Page;
+	for (int32 Index = Offset; Index < TotalMatched && Page.Num() < MaxResults; ++Index)
+	{
+		Page.Add(Matches[Index]);
+	}
+	const int32 NextOffset = Offset + Page.Num();
+
+	auto Result = MCPSuccess();
+	Result->SetStringField(TEXT("blueprintPath"), Blueprint->GetPathName());
+	Result->SetStringField(TEXT("query"), Query);
+	Result->SetNumberField(TEXT("totalMatched"), TotalMatched);
+	Result->SetNumberField(TEXT("offset"), Offset);
+	Result->SetBoolField(TEXT("hasMore"), NextOffset < TotalMatched);
+	Result->SetNumberField(TEXT("nextOffset"), NextOffset);
+	Result->SetArrayField(TEXT("nodes"), Page);
+	return MCPResult(Result);
+}
+
+// Every node referencing one variable, classified read/write/other. Ported
+// from Monolith's HandleFindVariableReferences; the PropertyAccess block is
+// NOT ported (K2Node_PropertyAccess does not exist in UE 5.5.1).
+TSharedPtr<FJsonValue> FBlueprintHandlers::FindVariableReferences(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (auto Err = RequireStringAlt(Params, TEXT("blueprintPath"), TEXT("assetPath"), AssetPath)) return Err;
+	FString VariableName;
+	if (auto Err = RequireString(Params, TEXT("variableName"), VariableName)) return Err;
+	const FName VarName(*VariableName);
+	// Default TRUE: a deletion audit must over-report, not under-report. Pass
+	// false explicitly to restrict to references scoped to this blueprint's
+	// own generated class.
+	const bool bIncludeInherited = OptionalBool(Params, TEXT("includeInherited"), true);
+	const int32 Offset = FMath::Max(0, OptionalInt(Params, TEXT("offset"), 0));
+	const int32 MaxResults = FMath::Clamp(OptionalInt(Params, TEXT("maxResults"), 50), 1, 500);
+
+	UBlueprint* Blueprint = LoadBlueprint(AssetPath);
+	if (!Blueprint)
+	{
+		return MCPError(FString::Printf(TEXT("Blueprint not found: %s"), *AssetPath));
+	}
+
+	// The miss must be a real miss: a variable declared here, or (with the
+	// inherited scope on) anywhere up the Blueprint parent chain, keeps the
+	// action a search. Only an undeclared name - the typo case - is an error,
+	// and the error lists what IS declared.
+	auto DeclaresVariable = [VarName](const UBlueprint* BP)
+	{
+		for (const FBPVariableDescription& Var : BP->NewVariables)
+		{
+			if (Var.VarName == VarName)
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+	bool bDeclared = DeclaresVariable(Blueprint);
+	for (UClass* Super = Blueprint->ParentClass; !bDeclared && Super; Super = Super->GetSuperClass())
+	{
+		const UBlueprint* ParentBP = Cast<UBlueprint>(Super->ClassGeneratedBy);
+		if (ParentBP)
+		{
+			bDeclared = DeclaresVariable(ParentBP);
+		}
+	}
+	if (!bDeclared)
+	{
+		TArray<FString> Available;
+		for (const FBPVariableDescription& Var : Blueprint->NewVariables)
+		{
+			Available.Add(Var.VarName.ToString());
+		}
+		if (Available.Num() > 20)
+		{
+			Available.SetNum(20);
+			Available.Add(TEXT("..."));
+		}
+		return MCPError(FString::Printf(TEXT("Variable not found: %s in %s. Available variables: %s"),
+			*VariableName,
+			*AssetPath,
+			*FString::Join(Available, TEXT(", "))));
+	}
+
+	// includeInherited: nullptr scope skips ReferencesVariable's scope check
+	// (name-only match, so parent-class-scoped references qualify).
+	const UStruct* Scope = bIncludeInherited ? nullptr : Cast<UStruct>(Blueprint->GeneratedClass);
+
+	TArray<UEdGraph*> AllGraphs;
+	Blueprint->GetAllGraphs(AllGraphs);
+
+	TArray<TSharedPtr<FJsonValue>> Matches;
+	int32 NumReads = 0;
+	int32 NumWrites = 0;
+	int32 NumOther = 0;
+	TSet<const UEdGraph*> Visited;
+	for (UEdGraph* Graph : AllGraphs)
+	{
+		if (!Graph || Visited.Contains(Graph))
+		{
+			continue;
+		}
+		Visited.Add(Graph);
+
+		const FString GraphType = ClassifyGraphType(Blueprint, Graph);
+		const FString GraphLabel = Graph->GetName();
+		for (UEdGraphNode* Node : Graph->Nodes)
+		{
+			UK2Node* K2Node = Cast<UK2Node>(Node);
+			if (!K2Node || !K2Node->ReferencesVariable(VarName, Scope))
+			{
+				continue;
+			}
+
+			FString Access;
+			if (Cast<UK2Node_VariableGet>(K2Node))
+			{
+				Access = TEXT("read");
+				++NumReads;
+			}
+			else if (Cast<UK2Node_VariableSet>(K2Node))
+			{
+				Access = TEXT("write");
+				++NumWrites;
+			}
+			else
+			{
+				Access = TEXT("other");
+				++NumOther;
+			}
+
+			// Lean node stub: enough to address the node (nodeId/graph) and
+			// know the access kind, without a pin dump.
+			TSharedPtr<FJsonObject> MatchObj = MakeShared<FJsonObject>();
+			MatchObj->SetStringField(TEXT("nodeId"), K2Node->NodeGuid.ToString());
+			MatchObj->SetStringField(TEXT("graph"), GraphLabel);
+			MatchObj->SetStringField(TEXT("graphType"), GraphType);
+			MatchObj->SetStringField(TEXT("access"), Access);
+			Matches.Add(MakeShared<FJsonValueObject>(MatchObj));
+		}
+	}
+
+	TSharedPtr<FJsonObject> Summary = MakeShared<FJsonObject>();
+	Summary->SetNumberField(TEXT("read"), NumReads);
+	Summary->SetNumberField(TEXT("write"), NumWrites);
+	Summary->SetNumberField(TEXT("other"), NumOther);
+
+	const int32 TotalMatched = Matches.Num();
+	TArray<TSharedPtr<FJsonValue>> Page;
+	for (int32 Index = Offset; Index < TotalMatched && Page.Num() < MaxResults; ++Index)
+	{
+		Page.Add(Matches[Index]);
+	}
+	const int32 NextOffset = Offset + Page.Num();
+
+	auto Result = MCPSuccess();
+	Result->SetStringField(TEXT("blueprintPath"), Blueprint->GetPathName());
+	Result->SetStringField(TEXT("variableName"), VariableName);
+	Result->SetBoolField(TEXT("includeInherited"), bIncludeInherited);
+	Result->SetObjectField(TEXT("summary"), Summary);
+	Result->SetNumberField(TEXT("totalMatched"), TotalMatched);
+	Result->SetNumberField(TEXT("offset"), Offset);
+	Result->SetBoolField(TEXT("hasMore"), NextOffset < TotalMatched);
+	Result->SetNumberField(TEXT("nextOffset"), NextOffset);
+	Result->SetArrayField(TEXT("references"), Page);
 	return MCPResult(Result);
 }

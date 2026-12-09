@@ -99,6 +99,8 @@ export const blueprintTool: ToolDef = categoryTool(
     connect_pins_batch: bp("Apply many pin connections in one call (single compile + save). Params: assetPath, graphName?, connections[]: [{sourceNode, sourcePin, targetNode, targetPin}] (#267)", "connect_pins_batch", (p) => ({ assetPath: p.assetPath, graphName: p.graphName, connections: p.connections })),
     set_node_position: bp("Move a graph node to (posX, posY). Params: assetPath, graphName?, nodeId, posX, posY (#277)", "set_node_position", (p) => ({ assetPath: p.assetPath, graphName: p.graphName, nodeId: p.nodeId, posX: p.posX, posY: p.posY })),
     auto_layout: bp("Topological layered layout for a graph. Eliminates the (0,0) stack from programmatic add_node. Params: assetPath, graphName?, columnGap? (default 360), rowGap? (default 200) (#277)", "auto_layout_graph", (p) => ({ assetPath: p.assetPath, graphName: p.graphName, columnGap: p.columnGap, rowGap: p.rowGap })),
+    search_blueprint_nodes: bp("Search nodes across every graph of a Blueprint (event, functions, macros, interfaces, collapsed composites). Case-insensitive substring on the node title, class name, called function name, and input pin defaults (timer/delegate targets are bound as strings). Returns nodeId/title/class/graph/graphType/matchedOn, paginated. Params: blueprintPath, query, graphName?, maxResults? (default 50), offset?", "search_blueprint_nodes", (p) => ({ blueprintPath: p.blueprintPath ?? p.assetPath, query: p.query, graphName: p.graphName, maxResults: p.maxResults, offset: p.offset })),
+    find_variable_references: bp("Find every node referencing a variable across all graphs, classified read (VariableGet) / write (VariableSet) / other, with a summary. includeInherited (default true) audits parent-class variables too - a deletion audit must over-report. Params: blueprintPath, variableName, includeInherited?, maxResults? (default 50), offset?", "find_variable_references", (p) => ({ blueprintPath: p.blueprintPath ?? p.assetPath, variableName: p.variableName, includeInherited: p.includeInherited, maxResults: p.maxResults, offset: p.offset })),
   },
   undefined,
   {
@@ -156,6 +158,8 @@ export const blueprintTool: ToolDef = categoryTool(
     source: z.enum(["auto", "interface", "parent"]).optional().describe("override_function: advisory hint for where the overridable function comes from (#688)"),
     preferFunction: z.boolean().optional().describe("override_function: force the function-graph form even when the function could be placed as an override event (#688)"),
     query: z.string().optional(),
+    maxResults: z.number().int().positive().optional().describe("search_blueprint_nodes / find_variable_references page size (default 50)"),
+    variableName: z.string().optional().describe("find_variable_references: the member variable to audit"),
     includeFunctions: z.boolean().optional(),
     includeInherited: z.boolean().optional().describe("list_functions: also list overridable parent/interface functions this Blueprint has not implemented (#809)"),
     blueprintPath: z.string().optional(), interfacePath: z.string().optional(),

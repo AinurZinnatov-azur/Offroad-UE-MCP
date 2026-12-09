@@ -105,4 +105,9 @@ private:
 	static class UBlueprint* LoadBlueprint(const FString& AssetPath);
 	static class UEdGraph* FindGraph(class UBlueprint* Blueprint, const FString& GraphName);
 	static class UEdGraphNode* FindNodeByGuidOrName(class UEdGraph* Graph, const FString& NodeId);
+
+	// Phase 3 (plan 2026-12-09, task 4): read-only graph search + variable
+	// reference audit, adapted from Monolith.
+	static TSharedPtr<FJsonValue> SearchBlueprintNodes(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> FindVariableReferences(const TSharedPtr<FJsonObject>& Params);
 };
