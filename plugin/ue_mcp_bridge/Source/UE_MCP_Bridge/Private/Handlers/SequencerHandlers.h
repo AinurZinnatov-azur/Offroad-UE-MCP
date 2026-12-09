@@ -26,15 +26,19 @@ public:
 		bool bCreate,
 		FString& OutError);
 
-	/** Resolve a sequence binding by its display name - the name Sequencer
-	 *  shows in the binding column and dump_sequence reports - so a binding
-	 *  with no actor in the level is addressable: an old-style spawnable and
-	 *  a 5.5 custom binding (MovieSceneSpawnableActorBinding) both carry one.
-	 *  Only top-level bindings are searched, never a child component binding.
-	 *  There is no fallback between the two ways of naming a binding:
-	 *  actorLabel is never matched here and bindingName never among actors.
-	 *  A miss lists up to 20 available binding names, several bindings sharing
-	 *  the name answer as ambiguous with their count (phase 2, task 10). */
+	/** Resolve a sequence binding by its display name - what
+	 *  UMovieScene::GetObjectDisplayName answers (a rename override first,
+	 *  then the spawnable's/possessable's name), the name Sequencer shows in
+	 *  the binding column and dump_sequence reports - so a binding with no
+	 *  actor in the level is addressable: an old-style spawnable and a 5.5
+	 *  custom binding (MovieSceneSpawnableActorBinding) both answer it. Not
+	 *  FMovieSceneBinding::GetName(), which on a 5.5 custom binding carries
+	 *  the actor template's name. Only top-level bindings are searched, never
+	 *  a child component binding. There is no fallback between the two ways
+	 *  of naming a binding: actorLabel is never matched here and bindingName
+	 *  never among actors. A miss lists up to 20 available binding names,
+	 *  several bindings sharing the name answer as ambiguous with their count
+	 *  (phase 2, task 10). */
 	static FGuid ResolveBindingByName(
 		ULevelSequence* Sequence,
 		const FString& BindingName,

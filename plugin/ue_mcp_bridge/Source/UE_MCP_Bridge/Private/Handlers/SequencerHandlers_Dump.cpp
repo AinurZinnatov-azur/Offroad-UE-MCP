@@ -37,7 +37,9 @@
 namespace
 {
 	// A binding as the dump paginates it: possessables first, then spawnables.
-	// The parent is invalid for spawnables and root possessables.
+	// The parent is invalid for spawnables and root possessables. The name is
+	// the binding's display name, UMovieScene::GetObjectDisplayName - the name
+	// Sequencer shows and bindingName addresses.
 	struct FDumpBindingRef
 	{
 		FString Name;
@@ -209,18 +211,24 @@ namespace
 	}
 
 	// Every binding of the sequence in dump order: possessables, then
-	// spawnables.
+	// spawnables. The name is the binding's display name, the same
+	// UMovieScene::GetObjectDisplayName ResolveBindingByName matches
+	// bindingName against (a rename override first, then the
+	// spawnable's/possessable's name), so the dump, the resolver and Sequencer
+	// name a binding the same way.
 	void CollectDumpBindings(UMovieScene* MovieScene, TArray<FDumpBindingRef>& OutBindings)
 	{
 		for (int32 Index = 0; Index < MovieScene->GetPossessableCount(); ++Index)
 		{
 			const FMovieScenePossessable& Possessable = MovieScene->GetPossessable(Index);
-			OutBindings.Add({ Possessable.GetName(), Possessable.GetGuid(), Possessable.GetParent() });
+			const FString Name = MovieScene->GetObjectDisplayName(Possessable.GetGuid()).ToString();
+			OutBindings.Add({ Name, Possessable.GetGuid(), Possessable.GetParent() });
 		}
 		for (int32 Index = 0; Index < MovieScene->GetSpawnableCount(); ++Index)
 		{
 			const FMovieSceneSpawnable& Spawnable = MovieScene->GetSpawnable(Index);
-			OutBindings.Add({ Spawnable.GetName(), Spawnable.GetGuid(), FGuid() });
+			const FString Name = MovieScene->GetObjectDisplayName(Spawnable.GetGuid()).ToString();
+			OutBindings.Add({ Name, Spawnable.GetGuid(), FGuid() });
 		}
 	}
 
@@ -248,19 +256,13 @@ namespace
 					continue;
 				}
 				const FGuid CameraGuid = CameraSection->GetCameraBindingID().GetGuid();
-				// The camera's binding display name, read the way
-				// FSequencerHandlers::ResolveBindingByName reads it: every
-				// binding kind carries its name on the FMovieSceneBinding -
-				// AddPossessable (MovieScene.cpp:363) and AddSpawnable
-				// (MovieScene.cpp:275) both insert one, and a 5.5 custom
-				// binding is created as a possessable (SequencerUtilities.cpp:
-				// 2700) - so a spawnable camera binding names itself here too,
-				// which the possessable/spawnable pair below did not cover.
-				FString CameraName;
-				if (const FMovieSceneBinding* CameraBinding = MovieScene->FindBinding(CameraGuid))
-				{
-					CameraName = CameraBinding->GetName();
-				}
+				// The camera's display name, read the way the binding names
+				// above are: UMovieScene::GetObjectDisplayName (a rename
+				// override first, then the spawnable's/possessable's name),
+				// not FMovieSceneBinding::GetName(), which on a 5.5 custom
+				// binding carries the actor template's name. An invalid guid
+				// answers an empty name, as the old FindBinding miss did.
+				const FString CameraName = MovieScene->GetObjectDisplayName(CameraGuid).ToString();
 				const TRange<FFrameNumber> Range = Section->GetRange();
 				TSharedRef<FJsonObject> Shot = MakeShared<FJsonObject>();
 				Shot->SetNumberField(

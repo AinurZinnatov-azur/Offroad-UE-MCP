@@ -139,13 +139,22 @@ FGuid FSequencerHandlers::ResolveBinding(
 // ResolveBindingByName -- address a binding by the name it carries in the
 // sequence instead of by an actor in the level (phase 2, task 10).
 //
-// Every binding kind carries its display name on the FMovieSceneBinding:
-// UMovieScene::AddPossessable (MovieScene.cpp:363) and AddSpawnable
-// (MovieScene.cpp:275) each insert an FMovieSceneBinding built from the
-// possessable's/spawnable's name, and a 5.5 custom binding is created the same
-// way - SequencerUtilities.cpp:2700 adds a possessable for it "even if the
-// custom binding is a 'spawnable' one". So one walk over
-// UMovieScene::GetBindings() (MovieScene.h:758) answers all three kinds.
+// The name is the binding's display name, UMovieScene::GetObjectDisplayName
+// (MovieScene.h:783, MovieScene.cpp:497-522): the ObjectsToDisplayNames
+// override a Sequencer rename writes (ObjectBindingModel.cpp:398) first, then
+// the spawnable's name, then the possessable's. It is the name Sequencer shows
+// in the binding column, dump_sequence reports and Python's
+// binding.get_display_name() answers (MovieSceneBindingExtensions.cpp:36-45),
+// so the dump, this resolver and Sequencer name a binding the same way.
+//
+// Not FMovieSceneBinding::GetName(): on a 5.5 custom binding that carries the
+// actor template's name - a live check on a copied driver sequence answered
+// "Binding not found" for the three AS_Driver_* names and listed
+// SKM_Character_Base_CtrlRig three times instead. The walk itself is unchanged:
+// UMovieScene::AddPossessable (MovieScene.cpp:363), AddSpawnable
+// (MovieScene.cpp:275) and a 5.5 custom binding (a possessable,
+// SequencerUtilities.cpp:2700) all insert an FMovieSceneBinding, so one walk
+// over UMovieScene::GetBindings() (MovieScene.h:758) answers all three kinds.
 //
 // Top level only: a child component binding is a possessable whose parent
 // guid is set (FMovieScenePossessable::GetParent, MovieScenePossessable.h:138).
@@ -181,7 +190,7 @@ FGuid FSequencerHandlers::ResolveBindingByName(
 				continue;
 			}
 		}
-		const FString BindingDisplayName = Binding.GetName();
+		const FString BindingDisplayName = MovieScene->GetObjectDisplayName(BindingGuid).ToString();
 		AvailableNames.Add(BindingDisplayName);
 		if (BindingDisplayName == BindingName)
 		{

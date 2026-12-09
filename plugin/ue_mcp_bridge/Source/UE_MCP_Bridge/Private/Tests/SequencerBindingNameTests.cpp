@@ -1,16 +1,22 @@
 // Coverage for addressing a sequence binding by name (phase 2, task 10):
 // list_control_rig_controls, set_control_rig_keys and bake_sequence_to_anim
 // take bindingName next to actorLabel, so a binding whose object only exists
-// while the sequence plays is reachable.
+// while the sequence plays is reachable. The name matched is the binding's
+// display name, UMovieScene::GetObjectDisplayName - the name dump_sequence
+// reports and Sequencer shows.
 //
 // The fixture is an old-style spawnable rather than a 5.5 custom binding for
 // one reason: UMovieScene::AddSpawnable (MovieScene.h:375, implemented at
-// MovieScene.cpp:275) creates the spawnable and the FMovieSceneBinding that
-// carries its display name in a single call, with no Sequencer open and no
-// asset factory, while a custom binding additionally needs a possessable and
+// MovieScene.cpp:275) creates the spawnable and its FMovieSceneBinding in a
+// single call, with no Sequencer open and no asset factory, while a custom
+// binding additionally needs a possessable and
 // FMovieSceneBindingReferences::AddBinding (MovieSceneBindingReferences.h:137).
-// Both kinds carry the name on the binding, which is the one thing
-// FSequencerHandlers::ResolveBindingByName reads.
+// Both kinds answer the same UMovieScene::GetObjectDisplayName that
+// FSequencerHandlers::ResolveBindingByName matches bindingName against: a
+// display-name override first, then the spawnable's/possessable's name. The
+// last round gives the fixture an override, which is how the name a binding
+// carries diverges from what Sequencer shows on a real custom binding, whose
+// FMovieSceneBinding::GetName() is the actor template's name.
 //
 // The spawn track is added by hand, copying what the engine does for a custom
 // spawnable binding (UMovieSceneSpawnableBindingBase::SetupDefaults,
@@ -42,7 +48,9 @@
 #include "MovieSceneTrack.h"
 #include "MovieSceneCommonHelpers.h"
 #include "MovieSceneBindingProxy.h"
+#include "Tracks/MovieSceneCameraCutTrack.h"
 #include "Tracks/MovieSceneSpawnTrack.h"
+#include "Sections/MovieSceneCameraCutSection.h"
 #include "Sections/MovieSceneSpawnSection.h"
 #include "ControlRig.h"
 #include "ControlRigBlueprint.h"
@@ -62,6 +70,13 @@ namespace
 	// rig. Both are quoted in the assertions below.
 	const TCHAR* BindingNameTestBinding = TEXT("UEMCP_BNBinding");
 	const TCHAR* BindingNameTestControl = TEXT("BNControl");
+
+	// The last round: the display name given to the binding on top of the name
+	// its FMovieSceneBinding carries (UMovieScene::SetObjectDisplayName), and
+	// the camera binding's own name and display name.
+	const TCHAR* BindingNameTestDisplayName = TEXT("UEMCP_BNDisplayName");
+	const TCHAR* BindingNameTestCameraBinding = TEXT("UEMCP_BNCamera");
+	const TCHAR* BindingNameTestCameraDisplayName = TEXT("UEMCP_BNCamDisp");
 
 	// Run a handler and unwrap the object response, or nullptr when the
 	// response is missing or not an object.
@@ -111,6 +126,33 @@ namespace
 			}
 		}
 		return Names;
+	}
+
+	// The 'name' of the dump_sequence binding entry carrying this guid, empty
+	// when the dump has no such entry.
+	FString BindingNameDumpBindingName(const TSharedPtr<FJsonObject>& Response, const FGuid& Guid)
+	{
+		const TArray<TSharedPtr<FJsonValue>>* Bindings = nullptr;
+		if (!Response.IsValid() || !Response->TryGetArrayField(TEXT("bindings"), Bindings))
+		{
+			return FString();
+		}
+		for (const TSharedPtr<FJsonValue>& Item : *Bindings)
+		{
+			const TSharedPtr<FJsonObject>* Entry = nullptr;
+			if (!Item->TryGetObject(Entry) || !Entry->IsValid())
+			{
+				continue;
+			}
+			FString EntryGuid;
+			FString EntryName;
+			if ((*Entry)->TryGetStringField(TEXT("guid"), EntryGuid) && EntryGuid == Guid.ToString()
+				&& (*Entry)->TryGetStringField(TEXT("name"), EntryName))
+			{
+				return EntryName;
+			}
+		}
+		return FString();
 	}
 
 	// A request carrying sequencePath plus a binding target: an actor label, a
@@ -439,6 +481,143 @@ bool FSequencerBindingNameTest::RunTest(const FString& Parameters)
 		const TSharedPtr<FJsonObject> BakeResponse =
 			RunBindingNameHandler(Registry, TEXT("bake_sequence_to_anim"), BakeRequest);
 		TestFalse(TEXT("bake_sequence_to_anim with neither target fails"), BindingNameSucceeded(BakeResponse));
+	}
+
+	// Round 5: the binding is given a display name that differs from the name
+	// its FMovieSceneBinding carries - UMovieScene::SetObjectDisplayName
+	// (MovieScene.h:916) writes the ObjectsToDisplayNames override that
+	// GetObjectDisplayName reads first (MovieScene.cpp:497-522), the same map
+	// a Sequencer rename writes (ObjectBindingModel.cpp:398). This is the
+	// discrepancy a copied driver sequence showed: Sequencer, Python's
+	// binding.get_display_name() and dump_sequence named the bindings
+	// AS_Driver_*, while the resolvers compared FMovieSceneBinding::GetName()
+	// and missed them. Rounds 1-4 ran before the override and cover the
+	// fallback: with no override the display name is the spawnable's name.
+	MovieScene->SetObjectDisplayName(BindingGuid, FText::FromString(FString(BindingNameTestDisplayName)));
+
+	// 5a: list the controls by the display name.
+	{
+		const TSharedPtr<FJsonObject> Listed = RunBindingNameHandler(
+			Registry, TEXT("list_control_rig_controls"),
+			MakeBindingNameRequest(SequencePath, nullptr, BindingNameTestDisplayName));
+		TestTrue(TEXT("list by the display name succeeds"), BindingNameSucceeded(Listed));
+		const TArray<FString> ControlNames = BindingNameListNames(Listed, TEXT("controls"));
+		TestTrue(
+			TEXT("list by the display name sees the rig's control"),
+			ControlNames.Contains(FString(BindingNameTestControl)));
+	}
+
+	// 5b: the name the binding carries on its FMovieSceneBinding stops
+	// addressing it - the display name is the one name matched, with no
+	// fallback to the binding's own name.
+	{
+		const TSharedPtr<FJsonObject> Response = RunBindingNameHandler(
+			Registry, TEXT("list_control_rig_controls"),
+			MakeBindingNameRequest(SequencePath, nullptr, BindingNameTestBinding));
+		TestFalse(
+			TEXT("the binding's own name stops addressing it once renamed"),
+			BindingNameSucceeded(Response));
+	}
+
+	// 5c: key the control by the display name.
+	{
+		TArray<TSharedPtr<FJsonValue>> Keys;
+		Keys.Add(MakeShared<FJsonValueObject>(MakeBindingNameScalarKey(0.0, 0.0)));
+		TSharedPtr<FJsonObject> Request =
+			MakeBindingNameRequest(SequencePath, nullptr, BindingNameTestDisplayName);
+		Request->SetStringField(TEXT("controlName"), BindingNameTestControl);
+		Request->SetArrayField(TEXT("keys"), Keys);
+		const TSharedPtr<FJsonObject> Response =
+			RunBindingNameHandler(Registry, TEXT("set_control_rig_keys"), Request);
+		TestTrue(TEXT("set_control_rig_keys by the display name succeeds"), BindingNameSucceeded(Response));
+	}
+
+	// 5d: bake by the display name.
+	{
+		TSharedPtr<FJsonObject> Request =
+			MakeBindingNameRequest(SequencePath, nullptr, BindingNameTestDisplayName);
+		Request->SetStringField(TEXT("animPath"), TEXT("/Game/__UEMCPTest/Anim_BindingName_T10Disp"));
+		const TSharedPtr<FJsonObject> Response =
+			RunBindingNameHandler(Registry, TEXT("bake_sequence_to_anim"), Request);
+		TestTrue(TEXT("bake_sequence_to_anim by the display name succeeds"), BindingNameSucceeded(Response));
+		if (BindingNameSucceeded(Response))
+		{
+			FString BoundName;
+			TestTrue(
+				TEXT("the response echoes the display name it baked"),
+				Response->TryGetStringField(TEXT("bindingName"), BoundName)
+					&& BoundName == FString(BindingNameTestDisplayName));
+		}
+	}
+
+	// 5e: a miss lists the display name now.
+	{
+		const TSharedPtr<FJsonObject> Response = RunBindingNameHandler(
+			Registry, TEXT("list_control_rig_controls"),
+			MakeBindingNameRequest(SequencePath, nullptr, TEXT("UEMCP_NoSuchBinding")));
+		TestFalse(TEXT("an unknown bindingName still fails"), BindingNameSucceeded(Response));
+		FString ErrorText;
+		if (Response.IsValid())
+		{
+			Response->TryGetStringField(TEXT("error"), ErrorText);
+		}
+		TestTrue(
+			FString::Printf(TEXT("the error lists the display name: %s"), *ErrorText),
+			ErrorText.Contains(FString(BindingNameTestDisplayName)));
+	}
+
+	// 5f: dump_sequence names the binding and the camera of a cut by the
+	// display name. The camera binding is a bare possessable: the dump reads
+	// its display name and UMovieSceneCameraCutSection stores the guid, so no
+	// camera actor is needed (the dump test binds a real one for its own ends).
+	{
+		const FGuid CameraGuid = MovieScene->AddPossessable(BindingNameTestCameraBinding, AActor::StaticClass());
+		TestTrue(TEXT("camera possessable created"), CameraGuid.IsValid());
+		MovieScene->SetObjectDisplayName(CameraGuid, FText::FromString(FString(BindingNameTestCameraDisplayName)));
+
+		UMovieSceneTrack* CameraCutTrack = MovieScene->AddCameraCutTrack(UMovieSceneCameraCutTrack::StaticClass());
+		TestNotNull(TEXT("camera cut track added to the sequence"), CameraCutTrack);
+		if (CameraCutTrack && CameraGuid.IsValid())
+		{
+			UMovieSceneCameraCutSection* CutSection =
+				Cast<UMovieSceneCameraCutSection>(CameraCutTrack->CreateNewSection());
+			if (CutSection)
+			{
+				CutSection->SetCameraGuid(CameraGuid);
+				CameraCutTrack->AddSection(*CutSection);
+				CutSection->SetRange(TRange<FFrameNumber>(FFrameNumber(0), EndTick));
+			}
+		}
+
+		TSharedPtr<FJsonObject> DumpRequest = MakeShared<FJsonObject>();
+		DumpRequest->SetStringField(TEXT("sequencePath"), SequencePath);
+		const TSharedPtr<FJsonObject> Dump = RunBindingNameHandler(Registry, TEXT("dump_sequence"), DumpRequest);
+		TestTrue(TEXT("dump returns an object"), Dump.IsValid());
+		TestTrue(TEXT("dump succeeds"), BindingNameSucceeded(Dump));
+		TestEqual(
+			TEXT("the dump names the binding by its display name"),
+			BindingNameDumpBindingName(Dump, BindingGuid), FString(BindingNameTestDisplayName));
+		TestEqual(
+			TEXT("the dump names the camera binding by its display name"),
+			BindingNameDumpBindingName(Dump, CameraGuid), FString(BindingNameTestCameraDisplayName));
+
+		const TArray<TSharedPtr<FJsonValue>>* Shots = nullptr;
+		if (Dump.IsValid() && Dump->TryGetArrayField(TEXT("shots"), Shots) && Shots->Num() == 1)
+		{
+			FString Camera;
+			const TSharedPtr<FJsonObject>* Shot = nullptr;
+			if ((*Shots)[0]->TryGetObject(Shot) && Shot->IsValid())
+			{
+				(*Shot)->TryGetStringField(TEXT("camera"), Camera);
+			}
+			TestEqual(
+				TEXT("the shot names its camera by the display name"),
+				Camera, FString(BindingNameTestCameraDisplayName));
+		}
+		else
+		{
+			AddWarning(TEXT("the dump did not report exactly one shot for the camera cut"));
+		}
 	}
 
 	UEMCPTest::CleanupTestObjects({ Sequence, SourceCube, RigBlueprint });
