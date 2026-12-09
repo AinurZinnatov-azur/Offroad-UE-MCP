@@ -778,26 +778,16 @@ TSharedPtr<FJsonValue> FMaterialHandlers::GetMaterialConnectionGraph(const TShar
 	return MCPResult(Result);
 }
 
-TSharedPtr<FJsonValue> FMaterialHandlers::GetMaterialExpressionConnections(const TSharedPtr<FJsonObject>& Params)
+// The connection report get_material_expression_connections returns for one
+// expression: inputs (every pin, wired or not) and outputs with their
+// consumers. Built here once so replace_material_expression can embed the
+// same report for the replacement it created instead of duplicating the walk.
+// A private static member, not a file-local helper: it walks
+// FMaterialHandlers::GetMaterialOutputEntries, which only class scope reaches.
+void FMaterialHandlers::MCPAppendExpressionConnections(TSharedPtr<FJsonObject>& Result, UMaterial* Material, UMaterialExpression* Target)
 {
-	FString AssetPath;
-	if (auto Err = RequireStringAlt(Params, TEXT("assetPath"), TEXT("materialPath"), AssetPath)) return Err;
-	FString ExpressionName;
-	if (auto Err = RequireString(Params, TEXT("expressionName"), ExpressionName)) return Err;
-
-	UMaterial* Material = LoadMaterialFromPath(AssetPath);
-	if (!Material)
-	{
-		return MCPError(FString::Printf(TEXT("Failed to load material at '%s'"), *AssetPath));
-	}
-
-	UMaterialExpression* Target = FindExpressionByName(Material, ExpressionName);
-	if (!Target)
-	{
-		return MCPError(FString::Printf(
-			TEXT("Expression '%s' not found in '%s'. Available: %s"),
-			*ExpressionName, *AssetPath, *MCPMaterialNameList(Material)));
-	}
+	Result->SetStringField(TEXT("expressionName"), MCPMaterialExprDisplayName(Target));
+	Result->SetStringField(TEXT("class"), Target->GetClass()->GetName());
 
 	// Inputs: every pin, wired or not, so the caller sees the full pin surface.
 	TArray<TSharedPtr<FJsonValue>> Inputs;
@@ -887,12 +877,34 @@ TSharedPtr<FJsonValue> FMaterialHandlers::GetMaterialExpressionConnections(const
 		OutputRows.Add(MakeShared<FJsonValueObject>(Row));
 	}
 
-	auto Result = MCPSuccess();
-	Result->SetStringField(TEXT("assetPath"), Material->GetPathName());
-	Result->SetStringField(TEXT("expressionName"), MCPMaterialExprDisplayName(Target));
-	Result->SetStringField(TEXT("class"), Target->GetClass()->GetName());
 	Result->SetArrayField(TEXT("inputs"), Inputs);
 	Result->SetArrayField(TEXT("outputs"), OutputRows);
+}
+
+TSharedPtr<FJsonValue> FMaterialHandlers::GetMaterialExpressionConnections(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (auto Err = RequireStringAlt(Params, TEXT("assetPath"), TEXT("materialPath"), AssetPath)) return Err;
+	FString ExpressionName;
+	if (auto Err = RequireString(Params, TEXT("expressionName"), ExpressionName)) return Err;
+
+	UMaterial* Material = LoadMaterialFromPath(AssetPath);
+	if (!Material)
+	{
+		return MCPError(FString::Printf(TEXT("Failed to load material at '%s'"), *AssetPath));
+	}
+
+	UMaterialExpression* Target = FindExpressionByName(Material, ExpressionName);
+	if (!Target)
+	{
+		return MCPError(FString::Printf(
+			TEXT("Expression '%s' not found in '%s'. Available: %s"),
+			*ExpressionName, *AssetPath, *MCPMaterialNameList(Material)));
+	}
+
+	auto Result = MCPSuccess();
+	Result->SetStringField(TEXT("assetPath"), Material->GetPathName());
+	MCPAppendExpressionConnections(Result, Material, Target);
 	return MCPResult(Result);
 }
 
@@ -1329,6 +1341,390 @@ TSharedPtr<FJsonValue> FMaterialHandlers::AutoLayoutMaterial(const TSharedPtr<FJ
 	Result->SetStringField(TEXT("assetPath"), Target->GetPathName());
 	Result->SetStringField(TEXT("type"), Material ? TEXT("Material") : TEXT("MaterialFunction"));
 	Result->SetNumberField(TEXT("expressionCount"), ExpressionCount);
+	return MCPResult(Result);
+}
+
+// ---------------------------------------------------------------------------
+// replace_material_expression (phase 3 task 3, plan 2026-12-09). Adapted from
+// Monolith's replace_expression (MIT): record, delete, create, reconnect by
+// pin name with an index fallback. Two forks differ from the reference: the
+// material output consumer goes through our ClearPropertyUseConstant path
+// (Monolith had its own wrapper), and caller properties land through
+// MCPJsonProperty::SetJsonOnProperty instead of raw ImportText_Direct.
+// ---------------------------------------------------------------------------
+
+TSharedPtr<FJsonValue> FMaterialHandlers::ReplaceMaterialExpression(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (auto Err = RequireStringAlt(Params, TEXT("assetPath"), TEXT("materialPath"), AssetPath)) return Err;
+	FString ExpressionName;
+	if (auto Err = RequireString(Params, TEXT("expressionName"), ExpressionName)) return Err;
+	FString NewClassName;
+	if (auto Err = RequireString(Params, TEXT("newClass"), NewClassName)) return Err;
+
+	UMaterial* Material = LoadMaterialFromPath(AssetPath);
+	if (!Material)
+	{
+		return MCPError(FString::Printf(TEXT("Failed to load material at '%s'"), *AssetPath));
+	}
+
+	UMaterialExpression* OldExpression = ResolveExpressionByName(Material, ExpressionName);
+	if (!OldExpression)
+	{
+		return MCPError(FString::Printf(
+			TEXT("Expression '%s' not found in '%s'. Available: %s"),
+			*ExpressionName, *AssetPath, *MCPMaterialNameList(Material)));
+	}
+
+	// Same class spelling rules as get_material_expression_pin_info: a short
+	// name grows the MaterialExpression prefix, a leading U also resolves.
+	FString FullClassName = NewClassName;
+	if (!FullClassName.StartsWith(TEXT("MaterialExpression")))
+	{
+		FullClassName = TEXT("MaterialExpression") + FullClassName;
+	}
+	UClass* NewClass = FindFirstObject<UClass>(*FullClassName, EFindFirstObjectOptions::NativeFirst);
+	if (!NewClass)
+	{
+		NewClass = FindFirstObject<UClass>(*(TEXT("U") + FullClassName), EFindFirstObjectOptions::NativeFirst);
+	}
+	if (!NewClass || !NewClass->IsChildOf(UMaterialExpression::StaticClass()))
+	{
+		return MCPError(FString::Printf(
+			TEXT("Expression class '%s' not found. Use list_expression_types for the available expression classes."),
+			*NewClassName));
+	}
+	if (NewClass->HasAnyClassFlags(CLASS_Abstract))
+	{
+		return MCPError(FString::Printf(
+			TEXT("Expression class '%s' is abstract and cannot be instantiated. Pass a concrete subclass."),
+			*NewClassName));
+	}
+
+	// Properties are checked before the graph is touched: an unknown property
+	// name is a caller mistake and must not cost a deletion (fork rule: loud
+	// failure, no partial application).
+	const TSharedPtr<FJsonObject>* Properties = nullptr;
+	Params->TryGetObjectField(TEXT("properties"), Properties);
+	TArray<FString> PropertyKeys;
+	if (Properties && (*Properties).IsValid())
+	{
+		for (const auto& Pair : (*Properties)->Values)
+		{
+			if (!NewClass->FindPropertyByName(FName(*Pair.Key)))
+			{
+				return MCPError(FString::Printf(
+					TEXT("Property '%s' not found on expression class '%s'."), *Pair.Key, *NewClass->GetName()));
+			}
+			PropertyKeys.Add(Pair.Key);
+		}
+	}
+
+	// Record everything the reconnection needs before deleting anything.
+	const int32 OldPosX = OldExpression->MaterialExpressionEditorX;
+	const int32 OldPosY = OldExpression->MaterialExpressionEditorY;
+	const FString OldClass = OldExpression->GetClass()->GetName();
+
+	// What fed the old expression: {pin name, pin index, source, source output}.
+	struct FRecordedInput
+	{
+		FString InputName;
+		int32 InputIndex;
+		UMaterialExpression* Source;
+		int32 SourceOutputIndex;
+	};
+	TArray<FRecordedInput> OldInputs;
+	for (int32 i = 0; ; ++i)
+	{
+		FExpressionInput* Input = OldExpression->GetInput(i);
+		if (!Input)
+		{
+			break;
+		}
+		if (Input->Expression)
+		{
+			OldInputs.Add({OldExpression->GetInputName(i).ToString(), i, Input->Expression, Input->OutputIndex});
+		}
+	}
+
+	// What consumed the old expression: other expressions' inputs, and the
+	// material output slots (bMaterialOutput, where the wiring path differs).
+	struct FRecordedConsumer
+	{
+		FString PinName;
+		int32 OldOutputIndex;
+		FString OldOutputName;
+		UMaterialExpression* Consumer; // null for a material output slot
+		EMaterialProperty Property;    // MP_MAX when Consumer is set
+		bool bMaterialOutput;
+	};
+	TArray<FRecordedConsumer> OldConsumers;
+	TMap<int32, FString> OldOutputNames;
+	{
+		const TArray<FExpressionOutput>& OldOutputs = OldExpression->Outputs;
+		for (int32 i = 0; i < OldOutputs.Num(); ++i)
+		{
+			OldOutputNames.Add(i, OldOutputs[i].OutputName.ToString());
+		}
+	}
+	for (UMaterialExpression* Expr : Material->GetExpressions())
+	{
+		if (!Expr || Expr == OldExpression)
+		{
+			continue;
+		}
+		for (int32 i = 0; ; ++i)
+		{
+			FExpressionInput* Input = Expr->GetInput(i);
+			if (!Input)
+			{
+				break;
+			}
+			if (Input->Expression != OldExpression)
+			{
+				continue;
+			}
+			const FString* OutputName = OldOutputNames.Find(Input->OutputIndex);
+			OldConsumers.Add({Expr->GetInputName(i).ToString(), Input->OutputIndex,
+				OutputName ? *OutputName : FString(), Expr, MP_MAX, false});
+		}
+	}
+	for (const FMCPMaterialOutputEntry& Entry : GetMaterialOutputEntries())
+	{
+		const FExpressionInput* Input = Material->GetExpressionInputForProperty(Entry.Property);
+		if (Input && Input->Expression == OldExpression)
+		{
+			const FString* OutputName = OldOutputNames.Find(Input->OutputIndex);
+			OldConsumers.Add({Entry.Name, Input->OutputIndex,
+				OutputName ? *OutputName : FString(), nullptr, Entry.Property, true});
+		}
+	}
+
+	FScopedTransaction Transaction(NSLOCTEXT("UEMCPBridge", "ReplaceMaterialExpression", "Material: replace expression"));
+	Material->Modify();
+	Material->PreEditChange(nullptr);
+
+	// Create the replacement first, at the old position, so a property value
+	// that fails to apply is recoverable: the original graph is still intact
+	// and the fresh node can be removed before anything is deleted.
+	UMaterialExpression* NewExpression = UMaterialEditingLibrary::CreateMaterialExpression(Material, NewClass, OldPosX, OldPosY);
+	if (!NewExpression)
+	{
+		Material->PostEditChange();
+		return MCPError(FString::Printf(
+			TEXT("Failed to create a replacement expression of class '%s'"), *NewClassName));
+	}
+
+	for (const FString& Key : PropertyKeys)
+	{
+		FProperty* Prop = NewClass->FindPropertyByName(FName(*Key));
+		FString ApplyError;
+		if (!Prop || !MCPJsonProperty::SetJsonOnProperty(
+			Prop, Prop->ContainerPtrToValuePtr<void>(NewExpression),
+			(*Properties)->Values[Key], ApplyError))
+		{
+			UMaterialEditingLibrary::DeleteMaterialExpression(Material, NewExpression);
+			Material->PostEditChange();
+			return MCPError(FString::Printf(
+				TEXT("Failed to set property '%s' on a %s: %s"), *Key, *NewClass->GetName(), *ApplyError));
+		}
+	}
+
+	// Swap: the engine helper breaks every link into the old expression and
+	// clears its material output slots, so failed reconnections below leave a
+	// pin unconnected instead of dangling.
+	UMaterialEditingLibrary::DeleteMaterialExpression(Material, OldExpression);
+	OldExpression = nullptr;
+
+	// New pin surfaces, for name matches with an index fallback.
+	TMap<FString, int32> NewInputNames;
+	int32 NewInputCount = 0;
+	for (int32 i = 0; ; ++i)
+	{
+		if (!NewExpression->GetInput(i))
+		{
+			break;
+		}
+		NewInputNames.Add(NewExpression->GetInputName(i).ToString(), i);
+		++NewInputCount;
+	}
+	TMap<FString, int32> NewOutputNames;
+	for (int32 i = 0; i < NewExpression->Outputs.Num(); ++i)
+	{
+		const FString OutputName = NewExpression->Outputs[i].OutputName.ToString();
+		if (!OutputName.IsEmpty())
+		{
+			NewOutputNames.Add(OutputName, i);
+		}
+	}
+
+	TArray<TSharedPtr<FJsonValue>> Reconnected;
+	TArray<TSharedPtr<FJsonValue>> Failed;
+
+	// Inputs: what fed the old expression now feeds the new one.
+	for (const FRecordedInput& Rec : OldInputs)
+	{
+		const FString SourceOutputName = MCPMaterialOutputPinName(Rec.Source, Rec.SourceOutputIndex);
+		bool bReconnected = false;
+		bool bNameMatch = false;
+		FString UsedPin;
+		FString FailReason;
+
+		if (int32* Matched = NewInputNames.Find(Rec.InputName))
+		{
+			bReconnected = UMaterialEditingLibrary::ConnectMaterialExpressions(
+				Rec.Source, SourceOutputName, NewExpression, Rec.InputName);
+			if (bReconnected)
+			{
+				bNameMatch = true;
+				UsedPin = Rec.InputName;
+			}
+			else
+			{
+				FailReason = FString::Printf(
+					TEXT("connecting '%s' to input '%s' failed"), *MCPMaterialExprDisplayName(Rec.Source), *Rec.InputName);
+			}
+		}
+		else
+		{
+			FailReason = FString::Printf(
+				TEXT("new class '%s' has no input named '%s'"), *NewClass->GetName(), *Rec.InputName);
+		}
+
+		if (!bReconnected && Rec.InputIndex < NewInputCount)
+		{
+			const FString FallbackPin = NewExpression->GetInputName(Rec.InputIndex).ToString();
+			if (UMaterialEditingLibrary::ConnectMaterialExpressions(
+				Rec.Source, SourceOutputName, NewExpression, FallbackPin))
+			{
+				bReconnected = true;
+				UsedPin = FallbackPin;
+			}
+			else if (FailReason.IsEmpty())
+			{
+				FailReason = FString::Printf(
+					TEXT("connecting '%s' to input '%s' (index fallback) failed"),
+					*MCPMaterialExprDisplayName(Rec.Source), *FallbackPin);
+			}
+		}
+
+		if (bReconnected)
+		{
+			TSharedPtr<FJsonObject> Row = MakeShared<FJsonObject>();
+			Row->SetStringField(TEXT("type"), TEXT("input"));
+			Row->SetStringField(TEXT("pin"), UsedPin);
+			Row->SetStringField(TEXT("source"), MCPMaterialExprDisplayName(Rec.Source));
+			Row->SetBoolField(TEXT("nameMatch"), bNameMatch);
+			Reconnected.Add(MakeShared<FJsonValueObject>(Row));
+		}
+		else
+		{
+			if (FailReason.IsEmpty())
+			{
+				FailReason = FString::Printf(
+					TEXT("new class '%s' has no input at index %d"), *NewClass->GetName(), Rec.InputIndex);
+			}
+			TSharedPtr<FJsonObject> Row = MakeShared<FJsonObject>();
+			Row->SetStringField(TEXT("pin"), Rec.InputName);
+			Row->SetStringField(TEXT("reason"), FailReason);
+			Failed.Add(MakeShared<FJsonValueObject>(Row));
+		}
+	}
+
+	// Outputs: the consumers of the old expression now read from the new one.
+	for (const FRecordedConsumer& Rec : OldConsumers)
+	{
+		// Same output pin first (by name, then by index); an unnamed pin or an
+		// out-of-range index falls back to the first output.
+		int32 NewOutputIndex = -1;
+		bool bNameMatch = false;
+		if (!Rec.OldOutputName.IsEmpty())
+		{
+			if (int32* Matched = NewOutputNames.Find(Rec.OldOutputName))
+			{
+				NewOutputIndex = *Matched;
+				bNameMatch = true;
+			}
+		}
+		if (NewOutputIndex < 0 && NewExpression->Outputs.IsValidIndex(Rec.OldOutputIndex))
+		{
+			NewOutputIndex = Rec.OldOutputIndex;
+		}
+		if (NewOutputIndex < 0)
+		{
+			NewOutputIndex = 0;
+		}
+		const FString NewOutputName = MCPMaterialOutputPinName(NewExpression, NewOutputIndex);
+
+		bool bReconnected = false;
+		if (Rec.Consumer)
+		{
+			bReconnected = UMaterialEditingLibrary::ConnectMaterialExpressions(
+				NewExpression, NewOutputName, Rec.Consumer, Rec.PinName);
+		}
+		else
+		{
+			// Material output slot: the fork's wiring path clears UseConstant
+			// the same way connect_to_material_property does.
+			bReconnected = UMaterialEditingLibrary::ConnectMaterialProperty(NewExpression, NewOutputName, Rec.Property);
+			if (bReconnected)
+			{
+				ClearPropertyUseConstant(Material->GetEditorOnlyData(), Rec.Property);
+			}
+		}
+
+		if (bReconnected)
+		{
+			TSharedPtr<FJsonObject> Row = MakeShared<FJsonObject>();
+			Row->SetStringField(TEXT("type"), TEXT("output"));
+			Row->SetStringField(TEXT("pin"), Rec.PinName);
+			Row->SetStringField(TEXT("consumer"), Rec.Consumer
+				? MCPMaterialExprDisplayName(Rec.Consumer)
+				: Rec.PinName);
+			Row->SetBoolField(TEXT("nameMatch"), bNameMatch);
+			Reconnected.Add(MakeShared<FJsonValueObject>(Row));
+		}
+		else
+		{
+			TSharedPtr<FJsonObject> Row = MakeShared<FJsonObject>();
+			Row->SetStringField(TEXT("pin"), Rec.PinName);
+			Row->SetStringField(TEXT("reason"), FString::Printf(
+				TEXT("connecting the new expression to '%s'%s failed"),
+				*Rec.PinName,
+				Rec.Consumer ? TEXT("") : TEXT(" (material output)")));
+			Failed.Add(MakeShared<FJsonValueObject>(Row));
+		}
+	}
+
+	Material->PostEditChange();
+	Material->MarkPackageDirty();
+
+	auto Result = MCPSuccess();
+	MCPSetUpdated(Result);
+	Result->SetStringField(TEXT("assetPath"), Material->GetPathName());
+	Result->SetStringField(TEXT("oldClass"), OldClass);
+	Result->SetStringField(TEXT("newClass"), NewExpression->GetClass()->GetName());
+	Result->SetStringField(TEXT("newName"), NewExpression->GetName());
+	Result->SetNumberField(TEXT("x"), NewExpression->MaterialExpressionEditorX);
+	Result->SetNumberField(TEXT("y"), NewExpression->MaterialExpressionEditorY);
+	Result->SetArrayField(TEXT("reconnected"), Reconnected);
+	Result->SetArrayField(TEXT("failed"), Failed);
+
+	// The resulting wiring, read back - the same rows
+	// get_material_expression_connections would return.
+	TSharedPtr<FJsonObject> Connections = MakeShared<FJsonObject>();
+	MCPAppendExpressionConnections(Connections, Material, NewExpression);
+	Result->SetObjectField(TEXT("connections"), Connections);
+
+	// Rollback: the inverse is another replace, back to the old class.
+	{
+		TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
+		Payload->SetStringField(TEXT("assetPath"), Material->GetPathName());
+		Payload->SetStringField(TEXT("expressionName"), NewExpression->GetName());
+		Payload->SetStringField(TEXT("newClass"), OldClass);
+		MCPSetRollback(Result, TEXT("replace_material_expression"), Payload);
+	}
+
 	return MCPResult(Result);
 }
 

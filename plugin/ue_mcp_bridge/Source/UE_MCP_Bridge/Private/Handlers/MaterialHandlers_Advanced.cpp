@@ -1,3 +1,4 @@
+// Portions adapted from Monolith (MIT, github.com/tumourlove/monolith).
 // Split from MaterialHandlers.cpp to keep that file under 3k lines.
 // All functions below are still members of FMaterialHandlers - this file is a
 // translation-unit partition, not a new class. Handler registration
@@ -47,6 +48,11 @@
 #include "CanvasTypes.h"
 #include "RenderingThread.h"
 #include "TextureResource.h"
+// list_material_instances: the Asset Registry referencer walk.
+#include "AssetRegistry/AssetRegistryModule.h"
+#include "AssetRegistry/AssetIdentifier.h"
+#include "Modules/ModuleManager.h"
+#include "Materials/MaterialInterface.h"
 
 
 // ===========================================================================
@@ -511,5 +517,144 @@ TSharedPtr<FJsonValue> FMaterialHandlers::EndMaterialTransaction(const TSharedPt
 	const int32 Idx = GEditor->EndTransaction();
 	TSharedPtr<FJsonObject> Result = MCPSuccess();
 	Result->SetNumberField(TEXT("transactionIndex"), Idx);
+	return MCPResult(Result);
+}
+
+// ---------------------------------------------------------------------------
+// list_material_instances (phase 3 task 3, plan 2026-12-09). Adapted from
+// Monolith's list_material_instances (MIT): a referencer BFS over the Asset
+// Registry, registry-only - nothing is loaded. MIC -> parent edges are the
+// only MaterialInterface references an instance carries, so every referencer
+// edge into the walked packages that lands on a MaterialInstanceConstant is a
+// child. Unsaved in-memory instances are invisible to the registry; the TS
+// description says so and the response carries the same note.
+// ---------------------------------------------------------------------------
+
+TSharedPtr<FJsonValue> FMaterialHandlers::ListMaterialInstances(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (auto Err = RequireStringAlt(Params, TEXT("assetPath"), TEXT("materialPath"), AssetPath)) return Err;
+	const bool bRecursive = OptionalBool(Params, TEXT("recursive"), true);
+	const int32 MaxResults = FMath::Clamp(OptionalInt(Params, TEXT("maxResults"), 100), 1, 500);
+	const int32 Offset = FMath::Max(0, OptionalInt(Params, TEXT("offset"), 0));
+
+	IAssetRegistry* AssetRegistry = nullptr;
+	if (FModuleManager::Get().IsModuleLoaded(TEXT("AssetRegistry")))
+	{
+		AssetRegistry = &FAssetRegistryModule::GetRegistry();
+	}
+	if (!AssetRegistry)
+	{
+		return MCPError(TEXT("Asset Registry module not loaded"));
+	}
+
+	// Existence check without loading: the registry must know the object.
+	const FAssetData RootData = AssetRegistry->GetAssetByObjectPath(FSoftObjectPath(AssetPath));
+	if (!RootData.IsValid())
+	{
+		return MCPError(FString::Printf(
+			TEXT("No asset at '%s' in the Asset Registry. Only saved assets are listed."),
+			*AssetPath));
+	}
+	const FTopLevelAssetPath RootClassPath = RootData.AssetClassPath;
+	const FTopLevelAssetPath MaterialClassPath(TEXT("/Script/Engine"), TEXT("Material"));
+	const FTopLevelAssetPath MicClassPath(TEXT("/Script/Engine"), TEXT("MaterialInstanceConstant"));
+	if (RootClassPath != MaterialClassPath && RootClassPath != MicClassPath)
+	{
+		return MCPError(FString::Printf(
+			TEXT("'%s' is a %s, not a Material or MaterialInstanceConstant."),
+			*AssetPath, *RootClassPath.ToString()));
+	}
+
+	const FString RootPath = RootData.GetObjectPathString();
+
+	// One row per descendant instance found.
+	struct FInstanceRow
+	{
+		FString Path;
+		FString Parent;
+		int32 Depth;
+	};
+	TArray<FInstanceRow> Rows;
+
+	// BFS entry: a package, the object path children found through it hang
+	// from, and the depth those children sit at.
+	struct FQueueEntry
+	{
+		FName PackageName;
+		FString ParentPath;
+		int32 Depth;
+	};
+	TArray<FQueueEntry> Queue;
+	TSet<FName> Visited;
+	Queue.Add({RootData.PackageName, RootPath, 0});
+	Visited.Add(RootData.PackageName);
+
+	for (int32 Head = 0; Head < Queue.Num(); ++Head)
+	{
+		const FQueueEntry Entry = Queue[Head];
+		TArray<FAssetIdentifier> Referencers;
+		AssetRegistry->GetReferencers(FAssetIdentifier(Entry.PackageName), Referencers);
+		for (const FAssetIdentifier& Referencer : Referencers)
+		{
+			if (Referencer.PackageName.IsNone() || Visited.Contains(Referencer.PackageName))
+			{
+				continue;
+			}
+			Visited.Add(Referencer.PackageName);
+			TArray<FAssetData> ReferencerAssets;
+			AssetRegistry->GetAssetsByPackageName(Referencer.PackageName, ReferencerAssets);
+			for (const FAssetData& ReferencerAsset : ReferencerAssets)
+			{
+				if (ReferencerAsset.AssetClassPath != MicClassPath)
+				{
+					continue;
+				}
+				const int32 ChildDepth = Entry.Depth + 1;
+				Rows.Add({ReferencerAsset.GetObjectPathString(), Entry.ParentPath, ChildDepth});
+				if (bRecursive)
+				{
+					Queue.Add({ReferencerAsset.PackageName, ReferencerAsset.GetObjectPathString(), ChildDepth});
+				}
+			}
+		}
+	}
+
+	// Stable order for pagination: depth first, path second.
+	Rows.Sort([](const FInstanceRow& A, const FInstanceRow& B)
+	{
+		if (A.Depth != B.Depth)
+		{
+			return A.Depth < B.Depth;
+		}
+		return A.Path < B.Path;
+	});
+
+	TArray<TSharedPtr<FJsonValue>> Page;
+	const int32 TotalMatched = Rows.Num();
+	const int32 End = FMath::Min(TotalMatched, Offset + MaxResults);
+	for (int32 i = FMath::Min(Offset, TotalMatched); i < End; ++i)
+	{
+		const FInstanceRow& Row = Rows[i];
+		TSharedPtr<FJsonObject> RowJson = MakeShared<FJsonObject>();
+		RowJson->SetStringField(TEXT("path"), Row.Path);
+		RowJson->SetStringField(TEXT("parent"), Row.Parent);
+		RowJson->SetNumberField(TEXT("depth"), Row.Depth);
+		Page.Add(MakeShared<FJsonValueObject>(RowJson));
+	}
+	const bool bHasMore = End < TotalMatched;
+
+	auto Result = MCPSuccess();
+	Result->SetStringField(TEXT("assetPath"), RootPath);
+	Result->SetNumberField(TEXT("totalMatched"), TotalMatched);
+	Result->SetNumberField(TEXT("offset"), Offset);
+	Result->SetArrayField(TEXT("instances"), Page);
+	Result->SetBoolField(TEXT("hasMore"), bHasMore);
+	if (bHasMore)
+	{
+		Result->SetNumberField(TEXT("nextOffset"), End);
+	}
+	Result->SetStringField(TEXT("note"), TEXT("Only saved assets are listed; unsaved in-memory instances are invisible to the Asset Registry."));
+	// No rollback: read-only.
 	return MCPResult(Result);
 }

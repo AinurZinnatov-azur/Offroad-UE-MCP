@@ -57,6 +57,10 @@ private:
 	// parameter.
 	static TSharedPtr<FJsonValue> GetMaterialConnectionGraph(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> GetMaterialExpressionConnections(const TSharedPtr<FJsonObject>& Params);
+	// The report body get_material_expression_connections returns for one
+	// expression, also embedded in the replace_material_expression response so
+	// the caller sees the resulting wiring without a second call.
+	static void MCPAppendExpressionConnections(TSharedPtr<FJsonObject>& Result, UMaterial* Material, UMaterialExpression* Target);
 	static TSharedPtr<FJsonValue> GetMaterialExpressionPinInfo(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> TraceMaterialParameter(const TSharedPtr<FJsonObject>& Params);
 
@@ -66,6 +70,19 @@ private:
 	static TSharedPtr<FJsonValue> MoveMaterialExpression(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> RenameMaterialExpression(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> AutoLayoutMaterial(const TSharedPtr<FJsonObject>& Params);
+
+	// Swap one expression for a new class at the same position: recorded inputs
+	// and consumers reconnect by pin name with an index fallback, the material
+	// output consumer through the ClearPropertyUseConstant wiring path, and
+	// caller properties land through MCPJsonProperty. The response embeds the
+	// new expression's connection report (get_material_expression_connections
+	// shape) so the caller sees the resulting wiring without a second call.
+	static TSharedPtr<FJsonValue> ReplaceMaterialExpression(const TSharedPtr<FJsonObject>& Params);
+
+	// MaterialInterface descendants via Asset Registry referencer BFS
+	// (MaterialInstanceConstant rows only; unsaved in-memory instances are
+	// invisible to the registry, which the action description states).
+	static TSharedPtr<FJsonValue> ListMaterialInstances(const TSharedPtr<FJsonObject>& Params);
 
 	// Helper to load a UMaterial from an asset path
 	static UMaterial* LoadMaterialFromPath(const FString& AssetPath);

@@ -30,6 +30,8 @@ public class UE_MCP_Bridge : ModuleRules
 	// Private/Tests/SequencerBindingNameTests.cpp: same reason.
 	// Private/Tests/MaterialGraphReadTests.cpp: same reason.
 	// Private/Tests/MaterialGraphWriteTests.cpp: same reason.
+	// Private/Handlers/MaterialHandlers_Advanced.cpp (list_material_instances)
+	// and Private/Tests/MaterialReplaceInstancesTests.cpp: same reason.
 	public UE_MCP_Bridge(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = ModuleRules.PCHUsageMode.UseExplicitOrSharedPCHs;

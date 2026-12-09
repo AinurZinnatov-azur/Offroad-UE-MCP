@@ -88,6 +88,11 @@ void FMaterialHandlers::RegisterHandlers(FMCPHandlerRegistry& Registry)
 	Registry.RegisterHandler(TEXT("rename_material_expression"), &RenameMaterialExpression);
 	Registry.RegisterHandler(TEXT("auto_layout_material"), &AutoLayoutMaterial);
 
+	// Phase 3 task 3: replace an expression keeping its links; instance list
+	// from the Asset Registry.
+	Registry.RegisterHandler(TEXT("replace_material_expression"), &ReplaceMaterialExpression);
+	Registry.RegisterHandler(TEXT("list_material_instances"), &ListMaterialInstances);
+
 	// v0.7.9 - depth
 	Registry.RegisterHandler(TEXT("duplicate_material"), &DuplicateMaterial);
 	Registry.RegisterHandler(TEXT("validate_material"), &ValidateMaterial);
