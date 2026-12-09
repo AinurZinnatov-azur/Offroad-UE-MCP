@@ -25,52 +25,20 @@
 
 namespace
 {
-	// Runs one bridge method against the registry and returns the response
-	// object, or null (with a recorded failure) when the handler is missing -
-	// which is exactly the state before implementation, so the red run reads
-	// as clean assertion failures rather than null derefs.
-	TSharedPtr<FJsonObject> RunAction(FAutomationTestBase* Test, FMCPHandlerRegistry& Registry,
-		const TCHAR* Method, const TSharedPtr<FJsonObject>& Request)
-	{
-		const TSharedPtr<FJsonValue> Response = Registry.ExecuteHandler(Method, Request);
-		Test->TestTrue(FString::Printf(TEXT("%s returns an object"), Method),
-			Response.IsValid() && Response->Type == EJson::Object);
-		if (Response.IsValid() && Response->Type == EJson::Object)
-		{
-			return Response->AsObject();
-		}
-		return nullptr;
-	}
+	// The dispatch/response helpers live in MaterialTestFixture.h
+	// (MaterialTestActions): this file and the GraphWrite tests used to carry
+	// identical file-local copies, which the unity-collision audit rejects.
+	// Bring them in so the call sites stay unqualified.
+	using MaterialTestActions::RunAction;
+	using MaterialTestActions::SuccessFlag;
+	using MaterialTestActions::NumberField;
+	using MaterialTestActions::ArrayField;
 
 	TSharedPtr<FJsonObject> GraphRequest(const UMaterial* Material)
 	{
 		TSharedPtr<FJsonObject> Request = MakeShared<FJsonObject>();
 		Request->SetStringField(TEXT("assetPath"), Material->GetPathName());
 		return Request;
-	}
-
-	// TryGet accessors: GetBoolField/GetNumberField assert on missing fields,
-	// and a failing handler response is exactly the shape these must tolerate.
-	bool SuccessFlag(const TSharedPtr<FJsonObject>& Response)
-	{
-		bool bSuccess = false;
-		return Response.IsValid() && Response->TryGetBoolField(TEXT("success"), bSuccess) && bSuccess;
-	}
-
-	int32 NumberField(const TSharedPtr<FJsonObject>& Response, const TCHAR* Field)
-	{
-		double Value = -1;
-		return (Response.IsValid() && Response->TryGetNumberField(Field, Value)) ? static_cast<int32>(Value) : -1;
-	}
-
-	TArray<TSharedPtr<FJsonValue>> ArrayField(const TSharedPtr<FJsonObject>& Response, const TCHAR* Field)
-	{
-		if (!Response.IsValid())
-		{
-			return {};
-		}
-		const TArray<TSharedPtr<FJsonValue>>* Arr = nullptr;
-		return Response->TryGetArrayField(Field, Arr) && Arr ? *Arr : TArray<TSharedPtr<FJsonValue>>();
 	}
 
 	bool FieldEquals(const TSharedPtr<FJsonObject>& Obj, const TCHAR* Field, const TCHAR* Expected)

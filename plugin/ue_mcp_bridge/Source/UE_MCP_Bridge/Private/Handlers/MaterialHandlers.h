@@ -60,6 +60,13 @@ private:
 	static TSharedPtr<FJsonValue> GetMaterialExpressionPinInfo(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> TraceMaterialParameter(const TSharedPtr<FJsonObject>& Params);
 
+	// Graph write actions: batch move expressions (absolute or relative), set
+	// a node caption (Desc) without touching the object name, and the built-in
+	// engine layouter for a material or material function graph.
+	static TSharedPtr<FJsonValue> MoveMaterialExpression(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> RenameMaterialExpression(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> AutoLayoutMaterial(const TSharedPtr<FJsonObject>& Params);
+
 	// Helper to load a UMaterial from an asset path
 	static UMaterial* LoadMaterialFromPath(const FString& AssetPath);
 
@@ -104,6 +111,13 @@ private:
 
 	// Helper to find an expression by name (description or class) within a material
 	static UMaterialExpression* FindExpressionByName(UMaterial* Material, const FString& ExpressionName);
+
+	// Resolve an expression the way the graph-inspection handlers spell names:
+	// exact object name first, then the display name the read responses report
+	// (the parameter name for parameter expressions), then the legacy
+	// FindExpressionByName spellings (Desc, class name, index). The graph write
+	// actions share this so a name that reads resolves and writes too.
+	static UMaterialExpression* ResolveExpressionByName(UMaterial* Material, const FString& ExpressionName);
 
 	// v0.7.9 - material depth
 	static TSharedPtr<FJsonValue> DuplicateMaterial(const TSharedPtr<FJsonObject>& Params);

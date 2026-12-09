@@ -26,6 +26,7 @@
 #include "Materials/MaterialFunction.h"
 #include "MaterialEditingLibrary.h"
 #include "MaterialGraph/MaterialGraphNode.h"
+#include "ScopedTransaction.h"
 #include "Engine/Texture.h"
 #include "Engine/Texture2D.h"
 #include "UObject/Package.h"
@@ -1084,6 +1085,250 @@ TSharedPtr<FJsonValue> FMaterialHandlers::TraceMaterialParameter(const TSharedPt
 	Result->SetNumberField(TEXT("offset"), Offset);
 	Result->SetBoolField(TEXT("hasMore"), NextOffset < TotalMatched);
 	Result->SetNumberField(TEXT("nextOffset"), NextOffset);
+	return MCPResult(Result);
+}
+
+// ---------------------------------------------------------------------------
+// Graph write actions (phase 3 task 2, plan 2026-12-09).
+// move/rename adapted from Monolith's move_expression / rename_expression
+// (MIT); auto_layout is Monolith's AutoLayout stripped of the BlueprintAssist
+// branch (plan decision), leaving the built-in UMaterialEditingLibrary paths.
+// ---------------------------------------------------------------------------
+
+UMaterialExpression* FMaterialHandlers::ResolveExpressionByName(UMaterial* Material, const FString& ExpressionName)
+{
+	if (!Material || ExpressionName.IsEmpty())
+	{
+		return nullptr;
+	}
+	// Exact object name: what list_material_expressions-era callers and the
+	// graph-inspection responses address expressions by.
+	for (UMaterialExpression* Expression : Material->GetExpressions())
+	{
+		if (Expression && Expression->GetName().Equals(ExpressionName, ESearchCase::IgnoreCase))
+		{
+			return Expression;
+		}
+	}
+	// Display name: a parameter expression answers to its ParameterName even
+	// when the object name differs.
+	for (UMaterialExpression* Expression : Material->GetExpressions())
+	{
+		if (Expression && MCPMaterialExprDisplayName(Expression).Equals(ExpressionName, ESearchCase::IgnoreCase))
+		{
+			return Expression;
+		}
+	}
+	// Legacy spellings (Desc, class name, numeric index) keep working.
+	return FindExpressionByName(Material, ExpressionName);
+}
+
+TSharedPtr<FJsonValue> FMaterialHandlers::MoveMaterialExpression(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (auto Err = RequireStringAlt(Params, TEXT("assetPath"), TEXT("materialPath"), AssetPath)) return Err;
+
+	const bool bRelative = OptionalBool(Params, TEXT("relative"), false);
+
+	const TArray<TSharedPtr<FJsonValue>>* Expressions = nullptr;
+	if (!Params->TryGetArrayField(TEXT("expressions"), Expressions) || !Expressions || Expressions->Num() == 0)
+	{
+		return MCPError(TEXT("Missing required parameter 'expressions': [{name, x, y}] with at least one entry"));
+	}
+
+	// Parse the whole batch before resolving: a malformed entry is an error,
+	// not a partially applied move.
+	struct FMoveOp
+	{
+		FString Name;
+		int32 X;
+		int32 Y;
+	};
+	TArray<FMoveOp> MoveOps;
+	for (const TSharedPtr<FJsonValue>& Value : *Expressions)
+	{
+		const TSharedPtr<FJsonObject>* Obj = nullptr;
+		FString Name;
+		double X = 0, Y = 0;
+		if (!Value.IsValid() || !Value->TryGetObject(Obj) || !Obj->IsValid() ||
+			!(*Obj)->TryGetStringField(TEXT("name"), Name) ||
+			!(*Obj)->TryGetNumberField(TEXT("x"), X) ||
+			!(*Obj)->TryGetNumberField(TEXT("y"), Y))
+		{
+			return MCPError(TEXT("Each 'expressions' entry must be an object {name: string, x: number, y: number}"));
+		}
+		MoveOps.Add({ MoveTemp(Name), static_cast<int32>(X), static_cast<int32>(Y) });
+	}
+
+	UMaterial* Material = LoadMaterialFromPath(AssetPath);
+	if (!Material)
+	{
+		return MCPError(FString::Printf(TEXT("Failed to load material at '%s'"), *AssetPath));
+	}
+
+	// Resolve every name before touching anything so a miss fails the whole
+	// batch with all positions untouched (fork rule: miss errors name what was
+	// searched and list up to 20 candidates).
+	TArray<UMaterialExpression*> Targets;
+	TArray<FString> Missing;
+	for (const FMoveOp& Op : MoveOps)
+	{
+		UMaterialExpression* Expression = ResolveExpressionByName(Material, Op.Name);
+		if (!Expression)
+		{
+			Missing.AddUnique(Op.Name);
+		}
+		Targets.Add(Expression);
+	}
+	if (Missing.Num() > 0)
+	{
+		return MCPError(FString::Printf(
+			TEXT("Expression(s) %s not found in '%s'. Available: %s"),
+			*FString::Join(Missing, TEXT(", ")), *AssetPath, *MCPMaterialNameList(Material)));
+	}
+
+	FScopedTransaction Transaction(NSLOCTEXT("UEMCPBridge", "MoveMaterialExpression", "Material: move expressions"));
+	Material->Modify();
+	Material->PreEditChange(nullptr);
+
+	for (int32 i = 0; i < MoveOps.Num(); ++i)
+	{
+		UMaterialExpression* Expression = Targets[i];
+		if (!Expression)
+		{
+			continue;
+		}
+		Expression->Modify();
+		if (bRelative)
+		{
+			Expression->MaterialExpressionEditorX += MoveOps[i].X;
+			Expression->MaterialExpressionEditorY += MoveOps[i].Y;
+		}
+		else
+		{
+			Expression->MaterialExpressionEditorX = MoveOps[i].X;
+			Expression->MaterialExpressionEditorY = MoveOps[i].Y;
+		}
+	}
+
+	Material->PostEditChange();
+	Material->MarkPackageDirty();
+
+	// Positions read back from the objects after the write.
+	TArray<TSharedPtr<FJsonValue>> Moved;
+	for (int32 i = 0; i < MoveOps.Num(); ++i)
+	{
+		UMaterialExpression* Expression = Targets[i];
+		if (!Expression)
+		{
+			continue;
+		}
+		TSharedPtr<FJsonObject> Row = MakeShared<FJsonObject>();
+		Row->SetStringField(TEXT("name"), MCPMaterialExprDisplayName(Expression));
+		Row->SetNumberField(TEXT("x"), Expression->MaterialExpressionEditorX);
+		Row->SetNumberField(TEXT("y"), Expression->MaterialExpressionEditorY);
+		Moved.Add(MakeShared<FJsonValueObject>(Row));
+	}
+
+	auto Result = MCPSuccess();
+	MCPSetUpdated(Result);
+	Result->SetStringField(TEXT("assetPath"), Material->GetPathName());
+	Result->SetNumberField(TEXT("movedCount"), Moved.Num());
+	Result->SetArrayField(TEXT("moved"), Moved);
+	return MCPResult(Result);
+}
+
+TSharedPtr<FJsonValue> FMaterialHandlers::RenameMaterialExpression(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (auto Err = RequireStringAlt(Params, TEXT("assetPath"), TEXT("materialPath"), AssetPath)) return Err;
+	FString ExpressionName;
+	if (auto Err = RequireString(Params, TEXT("expressionName"), ExpressionName)) return Err;
+	FString NewDesc;
+	if (auto Err = RequireString(Params, TEXT("desc"), NewDesc)) return Err;
+
+	UMaterial* Material = LoadMaterialFromPath(AssetPath);
+	if (!Material)
+	{
+		return MCPError(FString::Printf(TEXT("Failed to load material at '%s'"), *AssetPath));
+	}
+
+	UMaterialExpression* Expression = ResolveExpressionByName(Material, ExpressionName);
+	if (!Expression)
+	{
+		return MCPError(FString::Printf(
+			TEXT("Expression '%s' not found in '%s'. Available: %s"),
+			*ExpressionName, *AssetPath, *MCPMaterialNameList(Material)));
+	}
+
+	const FString OldDesc = Expression->Desc;
+
+	FScopedTransaction Transaction(NSLOCTEXT("UEMCPBridge", "RenameMaterialExpression", "Material: rename expression"));
+	Material->Modify();
+	Expression->Modify();
+	// The node caption, not the object name: every existing expressionName
+	// address keeps resolving after this write.
+	Expression->Desc = NewDesc;
+	Material->PreEditChange(nullptr);
+	Material->PostEditChange();
+	Material->MarkPackageDirty();
+
+	auto Result = MCPSuccess();
+	MCPSetUpdated(Result);
+	Result->SetStringField(TEXT("assetPath"), Material->GetPathName());
+	Result->SetStringField(TEXT("name"), MCPMaterialExprDisplayName(Expression));
+	Result->SetStringField(TEXT("desc"), Expression->Desc);
+	Result->SetStringField(TEXT("oldDesc"), OldDesc);
+	return MCPResult(Result);
+}
+
+TSharedPtr<FJsonValue> FMaterialHandlers::AutoLayoutMaterial(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (auto Err = RequireStringAlt(Params, TEXT("assetPath"), TEXT("materialPath"), AssetPath)) return Err;
+
+	UMaterial* Material = LoadMaterialFromPath(AssetPath);
+	UMaterialFunction* Function = nullptr;
+	if (!Material)
+	{
+		Function = LoadAssetByPath<UMaterialFunction>(AssetPath);
+		if (!Function)
+		{
+			return MCPError(FString::Printf(
+				TEXT("Failed to load a Material or MaterialFunction at '%s'"), *AssetPath));
+		}
+	}
+
+	UObject* Target = Material ? static_cast<UObject*>(Material) : static_cast<UObject*>(Function);
+
+	// Editor positions only: the engine layouter writes
+	// MaterialExpressionEditorX/Y and touches no shader input, so no
+	// PreEditChange/PostEditChange recompile here (the Monolith reference
+	// skips it too).
+	FScopedTransaction Transaction(NSLOCTEXT("UEMCPBridge", "AutoLayoutMaterial", "Material: auto layout"));
+	Target->Modify();
+	if (Material)
+	{
+		UMaterialEditingLibrary::LayoutMaterialExpressions(Material);
+		Material->MarkPackageDirty();
+	}
+	else
+	{
+		UMaterialEditingLibrary::LayoutMaterialFunctionExpressions(Function);
+		Function->MarkPackageDirty();
+	}
+
+	// Count read after the layout: the response reports the state as it is
+	// now, not as it was on entry.
+	const int32 ExpressionCount = Material
+		? Material->GetExpressions().Num()
+		: Function->GetExpressions().Num();
+
+	auto Result = MCPSuccess();
+	MCPSetUpdated(Result);
+	Result->SetStringField(TEXT("assetPath"), Target->GetPathName());
+	Result->SetStringField(TEXT("type"), Material ? TEXT("Material") : TEXT("MaterialFunction"));
+	Result->SetNumberField(TEXT("expressionCount"), ExpressionCount);
 	return MCPResult(Result);
 }
 
