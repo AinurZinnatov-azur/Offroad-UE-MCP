@@ -1,3 +1,4 @@
+// Portions adapted from Monolith (MIT, github.com/tumourlove/monolith).
 // Split from MaterialHandlers.cpp to keep that file under 3k lines.
 // All functions below are still members of FMaterialHandlers - this file is a
 // translation-unit partition, not a new class. Handler registration
@@ -20,7 +21,11 @@
 #include "Materials/MaterialExpressionMultiply.h"
 #include "Materials/MaterialExpressionAdd.h"
 #include "Materials/MaterialExpressionLinearInterpolate.h"
+#include "Materials/MaterialExpressionParameter.h"
+#include "Materials/MaterialExpressionTextureSampleParameter.h"
+#include "Materials/MaterialFunction.h"
 #include "MaterialEditingLibrary.h"
+#include "MaterialGraph/MaterialGraphNode.h"
 #include "Engine/Texture.h"
 #include "Engine/Texture2D.h"
 #include "UObject/Package.h"
@@ -555,6 +560,530 @@ TSharedPtr<FJsonValue> FMaterialHandlers::DisconnectMaterialProperty(const TShar
 	Result->SetStringField(TEXT("property"), PropertyName);
 	// No rollback: we don't capture the previous expression binding before clearing.
 
+	return MCPResult(Result);
+}
+
+// ---------------------------------------------------------------------------
+// Read-only graph inspection (phase 3 task 1, plan 2026-12-09).
+// Ported from Monolith's get_full_connection_graph / get_expression_connections
+// / get_expression_pin_info (MIT); trace_material_parameter is new (no
+// Monolith action) and follows the plan's decided semantics.
+// ---------------------------------------------------------------------------
+
+namespace
+{
+	// The stable name graph-inspection responses use for an expression: the
+	// parameter name for parameter expressions, otherwise the object name.
+	// FindExpressionByName resolves both spellings, so every name this
+	// function produces is a valid expressionName on the way back in.
+	FString MCPMaterialExprDisplayName(const UMaterialExpression* Expression)
+	{
+		if (!Expression)
+		{
+			return FString();
+		}
+		if (const UMaterialExpressionParameter* Parameter = Cast<UMaterialExpressionParameter>(Expression))
+		{
+			return Parameter->ParameterName.ToString();
+		}
+		if (const UMaterialExpressionTextureSampleParameter* Parameter = Cast<UMaterialExpressionTextureSampleParameter>(Expression))
+		{
+			return Parameter->ParameterName.ToString();
+		}
+		return Expression->GetName();
+	}
+
+	// Name of the source pin a connection leaves from; empty when the index is
+	// out of range, so a dangling OutputIndex reads as missing instead of crashing.
+	FString MCPMaterialOutputPinName(const UMaterialExpression* Source, int32 OutputIndex)
+	{
+		if (!Source)
+		{
+			return FString();
+		}
+		const TArray<FExpressionOutput>& Outputs = Source->Outputs;
+		return Outputs.IsValidIndex(OutputIndex) ? Outputs[OutputIndex].OutputName.ToString() : FString();
+	}
+
+	// The "<Property>" marker a material output carries in to/consumer slots,
+	// and its plain name (which is also the toInput spelling, matching what
+	// connect_to_material_property accepts).
+	FString MCPMaterialPropertyMarker(const TCHAR* PropertyName)
+	{
+		return FString::Printf(TEXT("<%s>"), PropertyName);
+	}
+
+	// One flat connection row (from/fromOutput/to/toInput).
+	TSharedPtr<FJsonObject> MCPMaterialConnectionRow(
+		const UMaterialExpression* From, int32 FromOutputIndex,
+		const FString& To, const FString& ToInput)
+	{
+		TSharedPtr<FJsonObject> Row = MakeShared<FJsonObject>();
+		Row->SetStringField(TEXT("from"), MCPMaterialExprDisplayName(From));
+		Row->SetStringField(TEXT("fromOutput"), MCPMaterialOutputPinName(From, FromOutputIndex));
+		Row->SetStringField(TEXT("to"), To);
+		Row->SetStringField(TEXT("toInput"), ToInput);
+		return Row;
+	}
+
+	// Names a lookup can offer on a miss, capped at 20 with the remainder
+	// folded into a suffix (fork rule: miss errors list up to 20 candidates).
+	FString MCPMaterialNameList(UMaterial* Material)
+	{
+		TArray<FString> Names;
+		const int32 Total = Material->GetExpressions().Num();
+		for (UMaterialExpression* Expression : Material->GetExpressions())
+		{
+			if (!Expression)
+			{
+				continue;
+			}
+			if (Names.Num() >= 20)
+			{
+				Names.Add(FString::Printf(TEXT("... and %d more"), Total - 20));
+				break;
+			}
+			Names.Add(MCPMaterialExprDisplayName(Expression));
+		}
+		return FString::Join(Names, TEXT(", "));
+	}
+
+	// Depth-first walk downstream of From. Each route that reaches a material
+	// output appends one path ("Parameter", ..., "<Property>"). The visited
+	// set travels with the path, not with the walk: a diamond is two
+	// legitimate routes and must yield two paths, while a cycle merely closes
+	// its own branch. MaxDepth caps runaway graphs. OutputEntries is the
+	// material's output-slot table (a private static of FMaterialHandlers, so
+	// callers pass it in rather than this helper reaching into the class).
+	void MCPMaterialTraceDownstream(
+		UMaterial* Material,
+		UMaterialExpression* From,
+		TConstArrayView<FMCPMaterialOutputEntry> OutputEntries,
+		TArray<UMaterialExpression*>& OnPath,
+		TArray<FString>& CurrentPath,
+		TArray<TArray<FString>>& OutPaths,
+		int32 MaxDepth)
+	{
+		if (CurrentPath.Num() >= MaxDepth)
+		{
+			return;
+		}
+		OnPath.Add(From);
+		CurrentPath.Add(MCPMaterialExprDisplayName(From));
+
+		// Expression consumers first (graph order), then the material output
+		// slots, so path enumeration is deterministic for a given graph.
+		for (UMaterialExpression* Expr : Material->GetExpressions())
+		{
+			if (!Expr)
+			{
+				continue;
+			}
+			for (int32 i = 0; ; ++i)
+			{
+				FExpressionInput* Input = Expr->GetInput(i);
+				if (!Input)
+				{
+					break;
+				}
+				if (Input->Expression != From || OnPath.Contains(Expr))
+				{
+					continue;
+				}
+				MCPMaterialTraceDownstream(Material, Expr, OutputEntries, OnPath, CurrentPath, OutPaths, MaxDepth);
+			}
+		}
+		for (const FMCPMaterialOutputEntry& Entry : OutputEntries)
+		{
+			const FExpressionInput* Input = Material->GetExpressionInputForProperty(Entry.Property);
+			if (Input && Input->Expression == From)
+			{
+				TArray<FString> FullPath = CurrentPath;
+				FullPath.Add(MCPMaterialPropertyMarker(Entry.Name));
+				OutPaths.AddUnique(FullPath);
+			}
+		}
+
+		CurrentPath.Pop();
+		OnPath.Pop();
+	}
+}
+
+TSharedPtr<FJsonValue> FMaterialHandlers::GetMaterialConnectionGraph(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (auto Err = RequireStringAlt(Params, TEXT("assetPath"), TEXT("materialPath"), AssetPath)) return Err;
+
+	UMaterial* Material = LoadMaterialFromPath(AssetPath);
+	if (!Material)
+	{
+		return MCPError(FString::Printf(TEXT("Failed to load material at '%s'"), *AssetPath));
+	}
+
+	// Build the full ordered list first - expression inputs in graph order,
+	// then material output slots - so pagination slices a stable ordering.
+	TArray<TSharedPtr<FJsonValue>> Connections;
+	for (const UMaterialExpression* Expr : Material->GetExpressions())
+	{
+		if (!Expr)
+		{
+			continue;
+		}
+		for (int32 i = 0; ; ++i)
+		{
+			const FExpressionInput* Input = Expr->GetInput(i);
+			if (!Input)
+			{
+				break;
+			}
+			if (!Input->Expression)
+			{
+				continue;
+			}
+			Connections.Add(MakeShared<FJsonValueObject>(MCPMaterialConnectionRow(
+				Input->Expression, Input->OutputIndex,
+				MCPMaterialExprDisplayName(Expr), Expr->GetInputName(i).ToString())));
+		}
+	}
+	for (const FMCPMaterialOutputEntry& Entry : GetMaterialOutputEntries())
+	{
+		const FExpressionInput* Input = Material->GetExpressionInputForProperty(Entry.Property);
+		if (Input && Input->Expression)
+		{
+			Connections.Add(MakeShared<FJsonValueObject>(MCPMaterialConnectionRow(
+				Input->Expression, Input->OutputIndex,
+				MCPMaterialPropertyMarker(Entry.Name), Entry.Name)));
+		}
+	}
+
+	const int32 TotalMatched = Connections.Num();
+	const int32 Offset = FMath::Max(0, OptionalInt(Params, TEXT("offset"), 0));
+	const int32 MaxResults = FMath::Clamp(OptionalInt(Params, TEXT("maxResults"), 200), 1, 2000);
+	TArray<TSharedPtr<FJsonValue>> Page;
+	for (int32 i = Offset; i < TotalMatched && Page.Num() < MaxResults; ++i)
+	{
+		Page.Add(Connections[i]);
+	}
+	const int32 NextOffset = Offset + Page.Num();
+
+	auto Result = MCPSuccess();
+	Result->SetStringField(TEXT("assetPath"), Material->GetPathName());
+	Result->SetNumberField(TEXT("expressionCount"), Material->GetExpressions().Num());
+	Result->SetNumberField(TEXT("totalMatched"), TotalMatched);
+	Result->SetNumberField(TEXT("offset"), Offset);
+	Result->SetBoolField(TEXT("hasMore"), NextOffset < TotalMatched);
+	Result->SetNumberField(TEXT("nextOffset"), NextOffset);
+	Result->SetArrayField(TEXT("connections"), Page);
+	return MCPResult(Result);
+}
+
+TSharedPtr<FJsonValue> FMaterialHandlers::GetMaterialExpressionConnections(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (auto Err = RequireStringAlt(Params, TEXT("assetPath"), TEXT("materialPath"), AssetPath)) return Err;
+	FString ExpressionName;
+	if (auto Err = RequireString(Params, TEXT("expressionName"), ExpressionName)) return Err;
+
+	UMaterial* Material = LoadMaterialFromPath(AssetPath);
+	if (!Material)
+	{
+		return MCPError(FString::Printf(TEXT("Failed to load material at '%s'"), *AssetPath));
+	}
+
+	UMaterialExpression* Target = FindExpressionByName(Material, ExpressionName);
+	if (!Target)
+	{
+		return MCPError(FString::Printf(
+			TEXT("Expression '%s' not found in '%s'. Available: %s"),
+			*ExpressionName, *AssetPath, *MCPMaterialNameList(Material)));
+	}
+
+	// Inputs: every pin, wired or not, so the caller sees the full pin surface.
+	TArray<TSharedPtr<FJsonValue>> Inputs;
+	for (int32 i = 0; ; ++i)
+	{
+		FExpressionInput* Input = Target->GetInput(i);
+		if (!Input)
+		{
+			break;
+		}
+		TSharedPtr<FJsonObject> Row = MakeShared<FJsonObject>();
+		Row->SetNumberField(TEXT("index"), i);
+		Row->SetStringField(TEXT("name"), Target->GetInputName(i).ToString());
+		if (Input->Expression)
+		{
+			Row->SetStringField(TEXT("connectedTo"), MCPMaterialExprDisplayName(Input->Expression));
+			Row->SetNumberField(TEXT("outputIndex"), Input->OutputIndex);
+			Row->SetStringField(TEXT("outputName"), MCPMaterialOutputPinName(Input->Expression, Input->OutputIndex));
+		}
+		Inputs.Add(MakeShared<FJsonValueObject>(Row));
+	}
+
+	// Outputs with their consumers: expression inputs fed by Target, then the
+	// material output slots, grouped under the output index they read.
+	TMap<int32, TArray<TSharedPtr<FJsonValue>>> Consumers;
+	for (UMaterialExpression* Expr : Material->GetExpressions())
+	{
+		if (!Expr)
+		{
+			continue;
+		}
+		for (int32 i = 0; ; ++i)
+		{
+			FExpressionInput* Input = Expr->GetInput(i);
+			if (!Input)
+			{
+				break;
+			}
+			if (Input->Expression != Target)
+			{
+				continue;
+			}
+			TSharedPtr<FJsonObject> Row = MakeShared<FJsonObject>();
+			Row->SetStringField(TEXT("to"), MCPMaterialExprDisplayName(Expr));
+			Row->SetStringField(TEXT("toInput"), Expr->GetInputName(i).ToString());
+			Consumers.FindOrAdd(Input->OutputIndex).Add(MakeShared<FJsonValueObject>(Row));
+		}
+	}
+	for (const FMCPMaterialOutputEntry& Entry : GetMaterialOutputEntries())
+	{
+		const FExpressionInput* Input = Material->GetExpressionInputForProperty(Entry.Property);
+		if (Input && Input->Expression == Target)
+		{
+			TSharedPtr<FJsonObject> Row = MakeShared<FJsonObject>();
+			Row->SetStringField(TEXT("to"), MCPMaterialPropertyMarker(Entry.Name));
+			Row->SetStringField(TEXT("toInput"), Entry.Name);
+			Consumers.FindOrAdd(Input->OutputIndex).Add(MakeShared<FJsonValueObject>(Row));
+		}
+	}
+
+	const TArray<FExpressionOutput>& Outputs = Target->Outputs;
+	TArray<TSharedPtr<FJsonValue>> OutputRows;
+	for (int32 i = 0; i < Outputs.Num(); ++i)
+	{
+		TSharedPtr<FJsonObject> Row = MakeShared<FJsonObject>();
+		Row->SetNumberField(TEXT("index"), i);
+		Row->SetStringField(TEXT("name"), Outputs[i].OutputName.ToString());
+		const TArray<TSharedPtr<FJsonValue>>* Slots = Consumers.Find(i);
+		Row->SetArrayField(TEXT("consumers"), Slots ? *Slots : TArray<TSharedPtr<FJsonValue>>());
+		Row->SetNumberField(TEXT("consumerCount"), Slots ? Slots->Num() : 0);
+		OutputRows.Add(MakeShared<FJsonValueObject>(Row));
+	}
+	// A connection can reference an output index past the declared Outputs
+	// range (hand-edited graphs). Report those under an extra row rather than
+	// silently dropping the consumers.
+	for (auto It = Consumers.CreateConstIterator(); It; ++It)
+	{
+		if (Outputs.IsValidIndex(It->Key))
+		{
+			continue;
+		}
+		TSharedPtr<FJsonObject> Row = MakeShared<FJsonObject>();
+		Row->SetNumberField(TEXT("index"), It->Key);
+		Row->SetStringField(TEXT("name"), MCPMaterialOutputPinName(Target, It->Key));
+		Row->SetArrayField(TEXT("consumers"), It->Value);
+		Row->SetNumberField(TEXT("consumerCount"), It->Value.Num());
+		OutputRows.Add(MakeShared<FJsonValueObject>(Row));
+	}
+
+	auto Result = MCPSuccess();
+	Result->SetStringField(TEXT("assetPath"), Material->GetPathName());
+	Result->SetStringField(TEXT("expressionName"), MCPMaterialExprDisplayName(Target));
+	Result->SetStringField(TEXT("class"), Target->GetClass()->GetName());
+	Result->SetArrayField(TEXT("inputs"), Inputs);
+	Result->SetArrayField(TEXT("outputs"), OutputRows);
+	return MCPResult(Result);
+}
+
+TSharedPtr<FJsonValue> FMaterialHandlers::GetMaterialExpressionPinInfo(const TSharedPtr<FJsonObject>& Params)
+{
+	FString ClassName;
+	if (auto Err = RequireString(Params, TEXT("expressionClass"), ClassName)) return Err;
+
+	// Short-name shorthand: "Multiply" -> "MaterialExpressionMultiply", the
+	// spelling list_expression_types reports. A "U" prefix also resolves.
+	FString FullClassName = ClassName;
+	if (!FullClassName.StartsWith(TEXT("MaterialExpression")))
+	{
+		FullClassName = TEXT("MaterialExpression") + FullClassName;
+	}
+	UClass* ExpressionClass = FindFirstObject<UClass>(*FullClassName, EFindFirstObjectOptions::NativeFirst);
+	if (!ExpressionClass)
+	{
+		ExpressionClass = FindFirstObject<UClass>(*(TEXT("U") + FullClassName), EFindFirstObjectOptions::NativeFirst);
+	}
+	if (!ExpressionClass || !ExpressionClass->IsChildOf(UMaterialExpression::StaticClass()))
+	{
+		return MCPError(FString::Printf(
+			TEXT("Expression class '%s' not found. Use list_expression_types for the available expression classes."),
+			*ClassName));
+	}
+	if (ExpressionClass->HasAnyClassFlags(CLASS_Abstract))
+	{
+		return MCPError(FString::Printf(
+			TEXT("Expression class '%s' is abstract and cannot be instantiated. Pass a concrete subclass."),
+			*ClassName));
+	}
+
+	// A throwaway instance reads the pin surface of the class without touching
+	// any asset: transient, and marked garbage afterwards so no GC root is
+	// left behind.
+	UMaterialExpression* TempExpression = NewObject<UMaterialExpression>(GetTransientPackage(), ExpressionClass, NAME_None, RF_Transient);
+	if (!TempExpression)
+	{
+		return MCPError(FString::Printf(TEXT("Failed to create a transient instance of '%s'"), *ClassName));
+	}
+
+	TArray<TSharedPtr<FJsonValue>> Inputs;
+	for (int32 i = 0; ; ++i)
+	{
+		if (!TempExpression->GetInput(i))
+		{
+			break;
+		}
+		// The editor shortens pin captions for display; apply the same rule so
+		// the names here match what the graph editor shows. An empty result
+		// falls back to the raw name.
+		const FName RawName = TempExpression->GetInputName(i);
+		const FName ShortName = UMaterialGraphNode::GetShortenPinName(RawName);
+		Inputs.Add(MakeShared<FJsonValueString>(ShortName.IsNone() ? RawName.ToString() : ShortName.ToString()));
+	}
+
+	TArray<TSharedPtr<FJsonValue>> Outputs;
+	const TArray<FExpressionOutput>& OutputPins = TempExpression->Outputs;
+	for (int32 i = 0; i < OutputPins.Num(); ++i)
+	{
+		Outputs.Add(MakeShared<FJsonValueString>(OutputPins[i].OutputName.ToString()));
+	}
+
+	TempExpression->MarkAsGarbage();
+
+	auto Result = MCPSuccess();
+	Result->SetStringField(TEXT("class"), ExpressionClass->GetName());
+	Result->SetStringField(TEXT("displayName"), ExpressionClass->GetDisplayNameText().ToString());
+	Result->SetArrayField(TEXT("inputs"), Inputs);
+	Result->SetNumberField(TEXT("inputCount"), Inputs.Num());
+	Result->SetArrayField(TEXT("outputs"), Outputs);
+	Result->SetNumberField(TEXT("outputCount"), Outputs.Num());
+	return MCPResult(Result);
+}
+
+TSharedPtr<FJsonValue> FMaterialHandlers::TraceMaterialParameter(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (auto Err = RequireStringAlt(Params, TEXT("assetPath"), TEXT("materialPath"), AssetPath)) return Err;
+	FString ParameterName;
+	if (auto Err = RequireString(Params, TEXT("parameterName"), ParameterName)) return Err;
+
+	UMaterial* Material = LoadMaterialFromPath(AssetPath);
+	if (!Material)
+	{
+		// Material functions are out of scope by plan decision: a function's
+		// outputs feed the CALLING material, so "downstream to a material
+		// output" has no meaning inside the function graph.
+		if (LoadAssetByPath<UMaterialFunction>(AssetPath))
+		{
+			return MCPError(FString::Printf(
+				TEXT("'%s' is a MaterialFunction; trace_material_parameter only walks UMaterial graphs."), *AssetPath));
+		}
+		return MCPError(FString::Printf(TEXT("Failed to load material at '%s'"), *AssetPath));
+	}
+
+	// Every parameter expression carrying the name: UMaterialExpressionParameter
+	// descendants (scalar/vector/static switch/...) plus the texture-sample
+	// parameter family, which branches off UMaterialExpressionTextureSample.
+	// A MaterialFunctionCall node is an ordinary node here - we never descend
+	// into the function's own graph.
+	TArray<UMaterialExpression*> ParameterExpressions;
+	TArray<FString> AvailableParameters;
+	for (UMaterialExpression* Expression : Material->GetExpressions())
+	{
+		if (!Expression)
+		{
+			continue;
+		}
+		FName Name;
+		if (const UMaterialExpressionParameter* Parameter = Cast<UMaterialExpressionParameter>(Expression))
+		{
+			Name = Parameter->ParameterName;
+		}
+		else if (const UMaterialExpressionTextureSampleParameter* TexParameter = Cast<UMaterialExpressionTextureSampleParameter>(Expression))
+		{
+			Name = TexParameter->ParameterName;
+		}
+		if (!Name.IsNone())
+		{
+			AvailableParameters.AddUnique(Name.ToString());
+			if (Name.ToString().Equals(ParameterName, ESearchCase::IgnoreCase))
+			{
+				ParameterExpressions.Add(Expression);
+			}
+		}
+	}
+	if (ParameterExpressions.Num() == 0)
+	{
+		FString Message = FString::Printf(
+			TEXT("Parameter '%s' not found in '%s'"), *ParameterName, *AssetPath);
+		Message += AvailableParameters.Num() > 0
+			? FString::Printf(TEXT(". Available parameters: %s"), *FString::Join(AvailableParameters, TEXT(", ")))
+			: TEXT(". The material has no parameter expressions.");
+		return MCPError(Message);
+	}
+
+	TArray<TArray<FString>> Paths;
+	TArray<UMaterialExpression*> OnPath;
+	TArray<FString> CurrentPath;
+	for (UMaterialExpression* Parameter : ParameterExpressions)
+	{
+		MCPMaterialTraceDownstream(Material, Parameter, GetMaterialOutputEntries(), OnPath, CurrentPath, Paths, 64);
+	}
+
+	// Distinct output properties in first-discovery order.
+	TArray<FString> OutputProperties;
+	for (const TArray<FString>& Path : Paths)
+	{
+		if (Path.Num() > 0 && Path.Last().StartsWith(TEXT("<")))
+		{
+			OutputProperties.AddUnique(Path.Last().Mid(1, Path.Last().Len() - 2));
+		}
+	}
+
+	TArray<TSharedPtr<FJsonValue>> PathValues;
+	for (const TArray<FString>& Path : Paths)
+	{
+		TArray<TSharedPtr<FJsonValue>> Hops;
+		for (const FString& Hop : Path)
+		{
+			Hops.Add(MakeShared<FJsonValueString>(Hop));
+		}
+		PathValues.Add(MakeShared<FJsonValueArray>(Hops));
+	}
+
+	const int32 TotalMatched = PathValues.Num();
+	const int32 Offset = FMath::Max(0, OptionalInt(Params, TEXT("offset"), 0));
+	const int32 MaxResults = FMath::Clamp(OptionalInt(Params, TEXT("maxResults"), 20), 1, 200);
+	TArray<TSharedPtr<FJsonValue>> Page;
+	for (int32 i = Offset; i < TotalMatched && Page.Num() < MaxResults; ++i)
+	{
+		Page.Add(PathValues[i]);
+	}
+	const int32 NextOffset = Offset + Page.Num();
+
+	TArray<TSharedPtr<FJsonValue>> OutputValues;
+	for (const FString& Property : OutputProperties)
+	{
+		OutputValues.Add(MakeShared<FJsonValueString>(Property));
+	}
+
+	auto Result = MCPSuccess();
+	Result->SetStringField(TEXT("assetPath"), Material->GetPathName());
+	Result->SetStringField(TEXT("parameterName"), ParameterName);
+	Result->SetArrayField(TEXT("outputs"), OutputValues);
+	Result->SetArrayField(TEXT("paths"), Page);
+	Result->SetNumberField(TEXT("totalMatched"), TotalMatched);
+	Result->SetNumberField(TEXT("offset"), Offset);
+	Result->SetBoolField(TEXT("hasMore"), NextOffset < TotalMatched);
+	Result->SetNumberField(TEXT("nextOffset"), NextOffset);
 	return MCPResult(Result);
 }
 

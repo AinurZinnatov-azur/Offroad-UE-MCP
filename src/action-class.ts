@@ -154,6 +154,13 @@ const OVERRIDES: Readonly<Record<string, ActionClass>> = {
   "editor.check_for_crashes": "read",
   "editor.search_log": "read",
   "project.live_coding_status": "read",
+  // Read-only graph inspection: flat connection rows, one expression's pin
+  // wiring, an expression CLASS's pin names, and a parameter's downstream
+  // paths. No segment is a verb, so the lexicon cannot see them.
+  "material.connection_graph": "read",
+  "material.expression_connections": "read",
+  "material.expression_pin_info": "read",
+  "material.trace_parameter": "read",
 
   // ── Writes whose verb reads as a read ───────────────────────────────
   // Renders to a file on disk.

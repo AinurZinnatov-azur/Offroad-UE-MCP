@@ -4,6 +4,16 @@
 #include "Dom/JsonValue.h"
 #include "Dom/JsonObject.h"
 
+// One material output slot: the EMaterialProperty it compiles into and the
+// canonical name that ParseMaterialProperty / connect_to_material_property
+// spell it with. The graph-inspection read handlers iterate the whole table
+// to enumerate every output a connection can land in.
+struct FMCPMaterialOutputEntry
+{
+	EMaterialProperty Property;
+	const TCHAR* Name;
+};
+
 class FMaterialHandlers
 {
 public:
@@ -41,6 +51,15 @@ private:
 	static TSharedPtr<FJsonValue> DeleteMaterialExpression(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> DisconnectMaterialProperty(const TSharedPtr<FJsonObject>& Params);
 
+	// Read-only graph inspection: expression-to-expression and
+	// expression-to-output connections, one expression's pin wiring, the pin
+	// names an expression class exposes, and the downstream paths of one
+	// parameter.
+	static TSharedPtr<FJsonValue> GetMaterialConnectionGraph(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> GetMaterialExpressionConnections(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> GetMaterialExpressionPinInfo(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> TraceMaterialParameter(const TSharedPtr<FJsonObject>& Params);
+
 	// Helper to load a UMaterial from an asset path
 	static UMaterial* LoadMaterialFromPath(const FString& AssetPath);
 
@@ -53,6 +72,16 @@ private:
 
 	// Helper to map material property name string to EMaterialProperty enum
 	static bool ParseMaterialProperty(const FString& PropertyName, EMaterialProperty& OutProperty);
+
+	// Every material output slot, in the order the graph-inspection handlers
+	// report connections into them. Defined next to ParseMaterialProperty so
+	// the forward (name -> property) and reverse directions stay one table.
+	static TConstArrayView<FMCPMaterialOutputEntry> GetMaterialOutputEntries();
+
+	// Reverse of ParseMaterialProperty: the canonical name an EMaterialProperty
+	// is reported under - the same spelling connect_to_material_property
+	// accepts. Empty when the property has no direct-connection slot.
+	static FString MaterialPropertyToName(EMaterialProperty Property);
 
 	// Resolve an EMaterialProperty to its backing FExpressionInput* on the
 	// material's editor-only data. Returns nullptr when the property is not

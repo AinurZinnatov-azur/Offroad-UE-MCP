@@ -77,6 +77,12 @@ void FMaterialHandlers::RegisterHandlers(FMCPHandlerRegistry& Registry)
 	Registry.RegisterHandler(TEXT("delete_material_expression"), &DeleteMaterialExpression);
 	Registry.RegisterHandler(TEXT("disconnect_material_property"), &DisconnectMaterialProperty);
 
+	// Read-only graph inspection
+	Registry.RegisterHandler(TEXT("get_material_connection_graph"), &GetMaterialConnectionGraph);
+	Registry.RegisterHandler(TEXT("get_material_expression_connections"), &GetMaterialExpressionConnections);
+	Registry.RegisterHandler(TEXT("get_material_expression_pin_info"), &GetMaterialExpressionPinInfo);
+	Registry.RegisterHandler(TEXT("trace_material_parameter"), &TraceMaterialParameter);
+
 	// v0.7.9 - depth
 	Registry.RegisterHandler(TEXT("duplicate_material"), &DuplicateMaterial);
 	Registry.RegisterHandler(TEXT("validate_material"), &ValidateMaterial);
@@ -315,6 +321,45 @@ bool FMaterialHandlers::ParseMaterialProperty(const FString& PropertyName, EMate
 		return true;
 	}
 	return false;
+}
+
+// The one output table: every slot GetMaterialPropertyInput can wire, named
+// the way ParseMaterialProperty reads them back. GetMaterialPropertyInput has
+// no slot for the entries it lacks, so nothing outside the set below can ever
+// receive a connection through the bridge and the two stay consistent.
+TConstArrayView<FMCPMaterialOutputEntry> FMaterialHandlers::GetMaterialOutputEntries()
+{
+	static const FMCPMaterialOutputEntry Table[] = {
+		{ MP_BaseColor,              TEXT("BaseColor") },
+		{ MP_Metallic,               TEXT("Metallic") },
+		{ MP_Specular,               TEXT("Specular") },
+		{ MP_Roughness,              TEXT("Roughness") },
+		{ MP_Anisotropy,             TEXT("Anisotropy") },
+		{ MP_EmissiveColor,          TEXT("EmissiveColor") },
+		{ MP_Opacity,                TEXT("Opacity") },
+		{ MP_OpacityMask,            TEXT("OpacityMask") },
+		{ MP_Normal,                 TEXT("Normal") },
+		{ MP_Tangent,                TEXT("Tangent") },
+		{ MP_WorldPositionOffset,    TEXT("WorldPositionOffset") },
+		{ MP_SubsurfaceColor,        TEXT("SubsurfaceColor") },
+		{ MP_AmbientOcclusion,       TEXT("AmbientOcclusion") },
+		{ MP_Refraction,             TEXT("Refraction") },
+		{ MP_PixelDepthOffset,       TEXT("PixelDepthOffset") },
+		{ MP_ShadingModel,           TEXT("ShadingModel") },
+	};
+	return TConstArrayView<FMCPMaterialOutputEntry>(Table, UE_ARRAY_COUNT(Table));
+}
+
+FString FMaterialHandlers::MaterialPropertyToName(EMaterialProperty Property)
+{
+	for (const FMCPMaterialOutputEntry& Entry : GetMaterialOutputEntries())
+	{
+		if (Entry.Property == Property)
+		{
+			return Entry.Name;
+		}
+	}
+	return FString();
 }
 
 FExpressionInput* FMaterialHandlers::GetMaterialPropertyInput(
