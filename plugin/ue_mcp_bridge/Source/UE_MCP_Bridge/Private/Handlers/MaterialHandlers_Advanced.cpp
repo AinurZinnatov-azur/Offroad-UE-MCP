@@ -521,7 +521,7 @@ TSharedPtr<FJsonValue> FMaterialHandlers::EndMaterialTransaction(const TSharedPt
 }
 
 // ---------------------------------------------------------------------------
-// list_material_instances (phase 3 task 3, plan 2026-12-09). Adapted from
+// list_material_instances. Adapted from
 // Monolith's list_material_instances (MIT): a referencer BFS over the Asset
 // Registry, registry-only - nothing is loaded. MIC -> parent edges are the
 // only MaterialInterface references an instance carries, so every referencer

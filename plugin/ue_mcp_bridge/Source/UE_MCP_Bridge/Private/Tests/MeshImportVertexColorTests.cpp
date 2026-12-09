@@ -5,10 +5,10 @@
 // import targets its own package so every round builds a fresh mesh whose
 // AssetImportData is initialised from that round's import options (a second
 // import into the same package would reuse the first mesh's import data and
-// the read-back would not reflect the new option). Cleanup follows the Global
-// Constraints: ObjectTools::ForceDeleteObjects crashes the editor on unsaved
-// assets, so every produced package is only marked garbage with its dirty flag
-// cleared and the next GC unloads it.
+// the read-back would not reflect the new option). For cleanup,
+// ObjectTools::ForceDeleteObjects crashes the editor on unsaved assets, so
+// every produced package is only marked garbage with its dirty flag cleared
+// and the next GC unloads it.
 
 #if WITH_DEV_AUTOMATION_TESTS
 

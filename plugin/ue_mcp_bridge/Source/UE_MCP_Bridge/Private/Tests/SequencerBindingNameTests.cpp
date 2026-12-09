@@ -1,4 +1,4 @@
-// Coverage for addressing a sequence binding by name (phase 2, task 10):
+// Coverage for addressing a sequence binding by name:
 // list_control_rig_controls, set_control_rig_keys and bake_sequence_to_anim
 // take bindingName next to actorLabel, so a binding whose object only exists
 // while the sequence plays is reachable. The name matched is the binding's
@@ -316,7 +316,7 @@ bool FSequencerBindingNameTest::RunTest(const FString& Parameters)
 
 	// The playback range the bake records over, 30 display frames. The bake
 	// reads the frame count back from the recorded asset, so the range is what
-	// decides it (Global Constraints).
+	// decides it.
 	const FFrameNumber EndTick = FFrameRate::TransformTime(
 		FFrameTime(30), MovieScene->GetDisplayRate(), MovieScene->GetTickResolution()).RoundToFrame();
 	MovieScene->SetPlaybackRange(TRange<FFrameNumber>(FFrameNumber(0), EndTick));

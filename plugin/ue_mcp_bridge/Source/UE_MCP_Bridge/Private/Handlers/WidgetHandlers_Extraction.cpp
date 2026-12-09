@@ -136,7 +136,7 @@ void BuildPlan(UWidget* SourceRoot, const FString& DestinationRootName, TArray<F
 	});
 
 	// Named slot content has no UPanelWidget parent, so record its host and
-	// slot separately. Without this the plan describes it as unparented and
+	// slot separately. Without this the entry reads as unparented and
 	// the idempotency check cannot tell one slot from another.
 	for (FExtractedWidgetPlanEntry& Entry : OutPlan)
 	{

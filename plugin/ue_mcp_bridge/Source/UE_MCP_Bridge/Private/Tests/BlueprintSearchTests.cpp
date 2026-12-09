@@ -1,5 +1,5 @@
 // Coverage for the read-only blueprint inspection actions
-// (plan 2026-12-09 phase 3, task 4):
+// (graph search and variable reference audit):
 //
 //   search_blueprint_nodes   - case-insensitive substring search across every
 //                              graph: node title, node class name, called
@@ -8,8 +8,8 @@
 //
 // Both run against the in-memory fixture (BlueprintTestFixture.h): an Actor
 // Blueprint whose Health variable, Get/Set nodes and PrintString call are
-// placed through the shipped add_variable / add_node handlers (plan fixture
-// section). The PrintString call keeps the engine's "Hello" InString default,
+// placed through the shipped add_variable / add_node handlers. The
+// PrintString call keeps the engine's "Hello" InString default,
 // which is what the pin-default search assertion matches on. The tests write
 // no files themselves; the two authoring handlers persist the fixture package
 // the same way the live smoke tier does.
@@ -311,7 +311,7 @@ bool FBlueprintSearchVarRefsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("fixture GetVar placed"), PlaceVariableNode(TEXT("GetVar")));
 	TestTrue(TEXT("fixture SetVar placed"), PlaceVariableNode(TEXT("SetVar")));
 
-	// One Get and one Set in EventGraph: read 1, write 1 (plan Step 1).
+	// One Get and one Set in EventGraph: read 1, write 1.
 	{
 		TSharedPtr<FJsonObject> Request = BPPathRequest(TEXT("blueprintPath"), BPPath);
 		Request->SetStringField(TEXT("variableName"), TEXT("Health"));
@@ -350,7 +350,7 @@ bool FBlueprintSearchVarRefsTest::RunTest(const FString& Parameters)
 	}
 
 	// Unknown variable: a miss that names what was searched and lists the
-	// available variables (Global Constraints; plan Step 1).
+	// available variables.
 	{
 		TSharedPtr<FJsonObject> Request = BPPathRequest(TEXT("blueprintPath"), BPPath);
 		Request->SetStringField(TEXT("variableName"), TEXT("NotAVariable"));

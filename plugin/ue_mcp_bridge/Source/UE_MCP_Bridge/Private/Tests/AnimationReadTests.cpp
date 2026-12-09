@@ -1,10 +1,9 @@
-// Coverage for the animation read handlers (phase 2, task 6 of the Monolith
-// port plan). Everything is built in memory by the fixture (SequencerTestFixture.h)
-// from the engine's own SkeletalCube mesh and skeleton: a 10-frame AnimSequence
-// with root bone keys and one float curve "TestCurve" with two keys. Nothing is
-// saved, and cleanup marks packages garbage with the dirty flag cleared (Global
-// Constraints). Helper names here are unique across the test suite: the module
-// builds as a unity build and anonymous namespaces merge.
+// Coverage for the animation read handlers. Everything is built in memory by
+// the fixture (SequencerTestFixture.h) from the engine's own SkeletalCube mesh
+// and skeleton: a 10-frame AnimSequence with root bone keys and one float curve
+// "TestCurve" with two keys. Nothing is saved, and cleanup marks packages
+// garbage with the dirty flag cleared. Helper names here are unique across the
+// test suite: the module builds as a unity build and anonymous namespaces merge.
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -38,7 +37,7 @@ namespace
 	}
 }
 
-// The plan's step-1 test: on the fixture, get_sequence_info reports the frame
+// The base read test: on the fixture, get_sequence_info reports the frame
 // count, get_sequence_curves lists TestCurve, get_curve_keys returns its two
 // keys, list_bone_tracks carries the root bone, get_bone_track_keys over the
 // 0..1 window returns at most two keys, and get_skeleton_info reports a

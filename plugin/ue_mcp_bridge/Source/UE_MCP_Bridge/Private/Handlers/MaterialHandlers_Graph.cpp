@@ -565,10 +565,10 @@ TSharedPtr<FJsonValue> FMaterialHandlers::DisconnectMaterialProperty(const TShar
 }
 
 // ---------------------------------------------------------------------------
-// Read-only graph inspection (phase 3 task 1, plan 2026-12-09).
+// Read-only graph inspection.
 // Ported from Monolith's get_full_connection_graph / get_expression_connections
 // / get_expression_pin_info (MIT); trace_material_parameter is new (no
-// Monolith action) and follows the plan's decided semantics.
+// Monolith action).
 // ---------------------------------------------------------------------------
 
 namespace
@@ -991,7 +991,7 @@ TSharedPtr<FJsonValue> FMaterialHandlers::TraceMaterialParameter(const TSharedPt
 	UMaterial* Material = LoadMaterialFromPath(AssetPath);
 	if (!Material)
 	{
-		// Material functions are out of scope by plan decision: a function's
+		// Material functions are out of scope: a function's
 		// outputs feed the CALLING material, so "downstream to a material
 		// output" has no meaning inside the function graph.
 		if (LoadAssetByPath<UMaterialFunction>(AssetPath))
@@ -1101,10 +1101,10 @@ TSharedPtr<FJsonValue> FMaterialHandlers::TraceMaterialParameter(const TSharedPt
 }
 
 // ---------------------------------------------------------------------------
-// Graph write actions (phase 3 task 2, plan 2026-12-09).
+// Graph write actions.
 // move/rename adapted from Monolith's move_expression / rename_expression
 // (MIT); auto_layout is Monolith's AutoLayout stripped of the BlueprintAssist
-// branch (plan decision), leaving the built-in UMaterialEditingLibrary paths.
+// branch, leaving the built-in UMaterialEditingLibrary paths.
 // ---------------------------------------------------------------------------
 
 UMaterialExpression* FMaterialHandlers::ResolveExpressionByName(UMaterial* Material, const FString& ExpressionName)
@@ -1345,7 +1345,7 @@ TSharedPtr<FJsonValue> FMaterialHandlers::AutoLayoutMaterial(const TSharedPtr<FJ
 }
 
 // ---------------------------------------------------------------------------
-// replace_material_expression (phase 3 task 3, plan 2026-12-09). Adapted from
+// replace_material_expression. Adapted from
 // Monolith's replace_expression (MIT): record, delete, create, reconnect by
 // pin name with an index fallback. Two forks differ from the reference: the
 // material output consumer goes through our ClearPropertyUseConstant path

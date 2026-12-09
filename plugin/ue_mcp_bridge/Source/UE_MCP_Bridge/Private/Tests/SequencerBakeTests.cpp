@@ -1,11 +1,10 @@
-// Coverage for bake_sequence_to_anim and get_anim_pose (phase 2, task 4 of
-// the Monolith port plan).
+// Coverage for bake_sequence_to_anim and get_anim_pose.
 //
 // The fixture (SequencerTestFixture.h) builds everything in memory under
 // /Game/__UEMCPTest/ from the engine's own SkeletalCube mesh - its skeleton
 // carries Bone01/Bone02, so an FK rig bound to it gets one control per bone;
 // nothing is saved, and cleanup marks packages garbage with the dirty flag
-// cleared (Global Constraints). Helper names here are unique across the test
+// cleared. Helper names here are unique across the test
 // suite: the module builds as a unity build and anonymous namespaces merge
 // (SequencerControlRigTests.cpp already defines RunControlRigHandler and
 // friends).
@@ -53,7 +52,8 @@ namespace
 	}
 
 	// One {frame, value} key for a transform control: location [0,0,LocationZ]
-	// and a zero rotation - the same shape the task 3 test keys with.
+	// and a zero rotation - the same shape the set_control_rig_keys test keys
+	// with.
 	TSharedPtr<FJsonObject> MakeBakeTransformKey(double Frame, double LocationZ)
 	{
 		TSharedPtr<FJsonObject> KeyObject = MakeShared<FJsonObject>();
@@ -111,16 +111,16 @@ namespace
 	}
 }
 
-// bake_sequence_to_anim + get_anim_pose (phase 2, task 4): an FK Control Rig
-// track on the cube, the root bone's control keyed at frames 0 and 30 (the
-// task 3 setup), the playback range 0-30, then the binding baked into a new
-// AnimSequence and the pose read back out of it.
+// bake_sequence_to_anim + get_anim_pose: an FK Control Rig track on the cube,
+// the root bone's control keyed at frames 0 and 30, the playback range 0-30,
+// then the binding baked into a new AnimSequence and the pose read back out
+// of it.
 //
 // The bake runs through USequencerToolsFunctionLibrary::ExportAnimSequence,
 // which creates its own ULevelSequencePlayer for the sequence
 // (SequencerTools.cpp:352) - no open Sequencer is needed. The only expected
 // engine error is the "Can not open Sequencer" log the track creation emits
-// (ControlRigSequencerEditorLibrary.cpp:200), same as the task 2/3 tests.
+// (ControlRigSequencerEditorLibrary.cpp:200), same as the Control Rig tests.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FSequencerBakeToAnimTest,
 	"UE.MCP.Editor.Sequencer.BakeToAnim",
@@ -154,14 +154,14 @@ bool FSequencerBakeToAnimTest::RunTest(const FString& Parameters)
 	// The bake runs over the sequence's playback range: 0-30 display frames.
 	// SetPlaybackRange takes tick-resolution frames (60000/s here), so the 30
 	// display frames convert through the sequence's own rates - the same
-	// TransformTime conversion the key handlers use (Global Constraints).
+	// TransformTime conversion the key handlers use.
 	// Passing 30 raw ticks would make the range half a millisecond and the
 	// bake would record fewer than 30 frames.
 	const FFrameNumber EndTick = FFrameRate::TransformTime(
 		FFrameTime(30), MovieScene->GetDisplayRate(), MovieScene->GetTickResolution()).RoundToFrame();
 	MovieScene->SetPlaybackRange(TRange<FFrameNumber>(FFrameNumber(0), EndTick));
 
-	// An FK Control Rig track on the cube (the task 2 setup).
+	// An FK Control Rig track on the cube (the add_control_rig_track setup).
 	AddExpectedError(
 		TEXT("Can not open Sequencer for the LevelSequence"),
 		EAutomationExpectedErrorFlags::Contains, /*Occurrences*/ 0);
@@ -235,7 +235,7 @@ bool FSequencerBakeToAnimTest::RunTest(const FString& Parameters)
 	}
 
 	// Key the control at frame 0 (location z 0) and frame 30 (location z 50) -
-	// the task 3 setup.
+	// the set_control_rig_keys setup.
 	{
 		TArray<TSharedPtr<FJsonValue>> Keys;
 		Keys.Add(MakeShared<FJsonValueObject>(MakeBakeTransformKey(0.0, 0.0)));
@@ -309,7 +309,7 @@ bool FSequencerBakeToAnimTest::RunTest(const FString& Parameters)
 	// to location z 50 there, and the recording is in local space (the
 	// default). The FK rig carries the keyed control-local z into the bone's
 	// local y (see the check below), so the bone's local y is 50 within the
-	// plan's 0.5 tolerance.
+	// 0.5 tolerance asserted below.
 	{
 		const TSharedPtr<FJsonObject> Pose = RunBakeHandler(
 			Registry, TEXT("get_anim_pose"), MakePoseRequest(AnimPath, 30.0, { BoneName }));

@@ -83,12 +83,12 @@ void FMaterialHandlers::RegisterHandlers(FMCPHandlerRegistry& Registry)
 	Registry.RegisterHandler(TEXT("get_material_expression_pin_info"), &GetMaterialExpressionPinInfo);
 	Registry.RegisterHandler(TEXT("trace_material_parameter"), &TraceMaterialParameter);
 
-	// Phase 3 task 2: move/rename/auto-layout expression graphs.
+	// Move/rename/auto-layout expression graphs.
 	Registry.RegisterHandler(TEXT("move_material_expression"), &MoveMaterialExpression);
 	Registry.RegisterHandler(TEXT("rename_material_expression"), &RenameMaterialExpression);
 	Registry.RegisterHandler(TEXT("auto_layout_material"), &AutoLayoutMaterial);
 
-	// Phase 3 task 3: replace an expression keeping its links; instance list
+	// Replace an expression keeping its links; instance list
 	// from the Asset Registry.
 	Registry.RegisterHandler(TEXT("replace_material_expression"), &ReplaceMaterialExpression);
 	Registry.RegisterHandler(TEXT("list_material_instances"), &ListMaterialInstances);

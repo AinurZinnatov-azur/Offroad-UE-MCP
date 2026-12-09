@@ -1,5 +1,4 @@
-// bake_sequence_to_anim and get_anim_pose (phase 2, task 4 of the Monolith
-// port plan).
+// bake_sequence_to_anim and get_anim_pose.
 //
 // The bake goes through the engine's own scripting surface,
 // USequencerToolsFunctionLibrary::ExportAnimSequence (SequencerTools.h:185):
@@ -158,7 +157,7 @@ TSharedPtr<FJsonValue> FSequencerHandlers::BakeSequenceToAnim(const TSharedPtr<F
 	}
 
 	// The frame count is read back from the recorded asset, not computed from
-	// the params (Global Constraints).
+	// the params.
 	int32 NumFrames = 0;
 	UAnimationBlueprintLibrary::GetNumFrames(Anim, NumFrames);
 
@@ -317,7 +316,7 @@ TSharedPtr<FJsonValue> FSequencerHandlers::GetAnimPose(const TSharedPtr<FJsonObj
 				MakeShared<FJsonValueNumber>(Location.Y),
 				MakeShared<FJsonValueNumber>(Location.Z),
 			});
-			// [roll, pitch, yaw], the order the plan's pose spec uses.
+			// [roll, pitch, yaw].
 			Entry->SetArrayField(TEXT("rotation"), {
 				MakeShared<FJsonValueNumber>(Rotator.Roll),
 				MakeShared<FJsonValueNumber>(Rotator.Pitch),

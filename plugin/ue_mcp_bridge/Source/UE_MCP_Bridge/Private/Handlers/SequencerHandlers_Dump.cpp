@@ -1,7 +1,6 @@
-// dump_sequence - the compact sequence dump (phase 2, task 5 of the Monolith
-// port plan): display rate, playback range, CameraCut shots, and the bindings
-// with their tracks and sections, for merges and review without opening
-// Sequencer.
+// dump_sequence - the compact sequence dump: display rate, playback range,
+// CameraCut shots, and the bindings with their tracks and sections, for
+// merges and review without opening Sequencer.
 //
 // Keys are reported only when a fromFrame..toFrame window is given, at most
 // maxKeys per channel, with truncated=true when a channel holds more inside
@@ -12,7 +11,7 @@
 // in 5.5.1) - no "_N" suffix exists in this engine's names, so none is
 // stripped, and stripping one blindly would corrupt real control names such as
 // Finger_01. Pagination is by binding, the asset.list shape. Every frame in
-// the response is a display-rate frame (Global Constraints); the channels
+// the response is a display-rate frame; the channels
 // store tick-resolution frames.
 
 #include "SequencerHandlers.h"
@@ -47,8 +46,8 @@ namespace
 		FGuid Parent;
 	};
 
-	// A tick-resolution frame as a display-rate frame number (Global
-	// Constraints: responses speak display-rate frames).
+	// A tick-resolution frame as a display-rate frame number (responses
+	// speak display-rate frames).
 	int32 DumpToDisplayFrame(FFrameNumber TickFrame, const FFrameRate& TickRate, const FFrameRate& DisplayRate)
 	{
 		return FFrameRate::TransformTime(FFrameTime(TickFrame), TickRate, DisplayRate).RoundToFrame().Value;
@@ -332,7 +331,7 @@ TSharedPtr<FJsonValue> FSequencerHandlers::DumpSequence(const TSharedPtr<FJsonOb
 	}
 
 	// The keys window: unset bounds are unbounded; neither given means no keys
-	// at all (the plan reports keys only with a window).
+	// at all.
 	TOptional<int32> FromFrame;
 	TOptional<int32> ToFrame;
 	double FrameValue = 0.0;

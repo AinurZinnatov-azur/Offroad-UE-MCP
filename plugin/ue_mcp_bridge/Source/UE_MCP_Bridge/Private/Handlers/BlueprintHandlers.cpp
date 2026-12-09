@@ -151,23 +151,23 @@ void FBlueprintHandlers::RegisterHandlers(FMCPHandlerRegistry& Registry)
 	Registry.RegisterHandler(TEXT("set_node_position"), &SetNodePosition);
 	Registry.RegisterHandler(TEXT("auto_layout_graph"), &AutoLayoutGraph);
 
-	// Phase 3 (plan 2026-12-09, task 4): read-only graph search + variable
+	// Read-only graph search + variable
 	// reference audit, adapted from Monolith.
 	Registry.RegisterHandler(TEXT("search_blueprint_nodes"), &SearchBlueprintNodes);
 	Registry.RegisterHandler(TEXT("find_variable_references"), &FindVariableReferences);
 
-	// Phase 3 (plan 2026-12-09, task 5): pin-structure edits, adapted from
+	// Pin-structure edits, adapted from
 	// Monolith.
 	Registry.RegisterHandler(TEXT("split_pin"), &SplitPin);
 	Registry.RegisterHandler(TEXT("recombine_pin"), &RecombinePin);
 	Registry.RegisterHandler(TEXT("add_pin"), &AddPin);
 	Registry.RegisterHandler(TEXT("remove_pin"), &RemovePin);
 
-	// Phase 3 (plan 2026-12-09, task 6): promote a pin to a member variable,
+	// Promote a pin to a member variable,
 	// adapted from Monolith.
 	Registry.RegisterHandler(TEXT("promote_pin_to_variable"), &PromotePinToVariable);
 
-	// Phase 3 (plan 2026-12-09, task 7): variable retyping + delegate events,
+	// Variable retyping + delegate events,
 	// adapted from Monolith.
 	Registry.RegisterHandler(TEXT("set_variable_type"), &SetVariableType);
 	Registry.RegisterHandler(TEXT("add_event_for_delegate"), &AddEventForDelegate);
@@ -1415,7 +1415,7 @@ TSharedPtr<FJsonValue> FBlueprintHandlers::AddVariable(const TSharedPtr<FJsonObj
 	}
 }
 
-// Phase 3 (plan 2026-12-09, task 7): retype a member variable, adapted from
+// Retype a member variable, adapted from
 // Monolith's set_variable_type but parsed through our MakePinType grammar
 // (Monolith's MonolithPinTypeGrammar is not carried over).
 TSharedPtr<FJsonValue> FBlueprintHandlers::SetVariableType(const TSharedPtr<FJsonObject>& Params)
@@ -1485,7 +1485,7 @@ TSharedPtr<FJsonValue> FBlueprintHandlers::SetVariableType(const TSharedPtr<FJso
 		GConfig->RemoveKey(SuppressSection, SuppressKey, GEditorPerProjectIni);
 	}
 
-	// Re-read as stored (Global Constraints): ChangeMemberVariableType is void
+	// Re-read as stored: ChangeMemberVariableType is void
 	// and silently no-ops when the requested type equals the current one, so
 	// the stored description decides success.
 	const FEdGraphPinType* StoredType = nullptr;

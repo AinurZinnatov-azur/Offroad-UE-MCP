@@ -52,11 +52,11 @@ void FSequencerHandlers::RegisterHandlers(FMCPHandlerRegistry& Registry)
 	Registry.RegisterHandler(TEXT("add_control_rig_track"), &AddControlRigTrack);
 	Registry.RegisterHandler(TEXT("list_control_rig_controls"), &ListControlRigControls);
 	Registry.RegisterHandler(TEXT("set_control_rig_keys"), &SetControlRigKeys);
-	// Bake and read back a baked pose (phase 2, task 4); the implementations
+	// Bake and read back a baked pose; the implementations
 	// live in SequencerHandlers_Bake.cpp.
 	Registry.RegisterHandler(TEXT("bake_sequence_to_anim"), &BakeSequenceToAnim);
 	Registry.RegisterHandler(TEXT("get_anim_pose"), &GetAnimPose);
-	// The compact sequence dump (phase 2, task 5); the implementation lives in
+	// The compact sequence dump; the implementation lives in
 	// SequencerHandlers_Dump.cpp.
 	Registry.RegisterHandler(TEXT("dump_sequence"), &DumpSequence);
 }

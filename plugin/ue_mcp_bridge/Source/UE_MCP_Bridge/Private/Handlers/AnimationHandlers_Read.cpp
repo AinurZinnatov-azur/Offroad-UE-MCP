@@ -1,11 +1,11 @@
 // Portions adapted from Monolith (MIT, github.com/tumourlove/monolith).
 //
-// Read handlers for the animation category (phase 2, task 6 of the Monolith
-// port plan). The bodies are ported from Monolith's
-// MonolithAnimationActions.cpp and keep its Handle* names and field sets;
+// Read handlers for the animation category. The bodies are ported from
+// Monolith's MonolithAnimationActions.cpp and keep its Handle* names and
+// field sets;
 // the Monolith result convert became MCPSuccess/MCPError, parameter and
 // response field names are camelCased to the bridge convention, and the
-// unbounded lists carry the Global Constraints pagination (maxResults/offset
+// unbounded lists carry the shared pagination contract (maxResults/offset
 // in, totalMatched/offset/hasMore/nextOffset out).
 
 #include "AnimationHandlers.h"
@@ -27,7 +27,7 @@
 namespace
 {
 	/** Windowed list response, the pagination the asset.list contract
-	 *  established (Global Constraints): totalMatched + offset + hasMore +
+	 *  established: totalMatched + offset + hasMore +
 	 *  nextOffset; only the requested slice goes into the payload. */
 	void MCPAnimSetPagedArray(
 		TSharedPtr<FJsonObject> Result,
@@ -70,7 +70,7 @@ namespace
 
 void FAnimationHandlers::RegisterHandlers(FMCPHandlerRegistry& Registry)
 {
-	// The plan asks for the TS action name to equal the bridge name, but
+	// A TS action name equal to the bridge name would collide:
 	// `get_sequence_info` is already the sequencer's sequence-dump action
 	// (SequencerHandlers.cpp) and the registry is a flat map: a second
 	// registration would silently replace the first. The animation action
@@ -84,8 +84,7 @@ void FAnimationHandlers::RegisterHandlers(FMCPHandlerRegistry& Registry)
 	Registry.RegisterHandler(TEXT("get_bone_track_keys"), &HandleGetBoneTrackKeys);
 	Registry.RegisterHandler(TEXT("get_skeleton_info"), &HandleGetSkeletonInfo);
 	Registry.RegisterHandler(TEXT("get_skeleton_sockets"), &HandleGetSkeletonSockets);
-	// The write actions (phase 2, task 7); the implementations live in
-	// AnimationHandlers_Write.cpp.
+	// The write actions; the implementations live in AnimationHandlers_Write.cpp.
 	Registry.RegisterHandler(TEXT("add_notify"), &HandleAddNotify);
 	Registry.RegisterHandler(TEXT("remove_notify"), &HandleRemoveNotify);
 	Registry.RegisterHandler(TEXT("add_curve"), &HandleAddCurve);

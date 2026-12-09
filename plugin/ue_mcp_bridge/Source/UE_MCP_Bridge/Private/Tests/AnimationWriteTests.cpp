@@ -1,13 +1,13 @@
-// Coverage for the animation write handlers (phase 2, task 7 of the Monolith
-// port plan). Everything is built in memory by the fixture
+// Coverage for the animation write handlers. Everything is built in memory
+// by the fixture
 // (SequencerTestFixture.h) from the engine's own SkeletalCube mesh and
 // skeleton: 30-frame AnimSequences (1.0 second at 30 fps) with a dense root
 // bone track and one float curve "TestCurve". Nothing is saved, and cleanup
-// marks packages garbage with the dirty flag cleared (Global Constraints).
+// marks packages garbage with the dirty flag cleared.
 // Helper names here are unique across the test suite: the module builds as a
 // unity build and anonymous namespaces merge.
 //
-// The five plan scenarios:
+// Five scenarios:
 //   1. add_notify -> get_sequence_notifies carries it; remove_notify -> gone.
 //   2. add_curve (Float) -> remove_curve -> gone from the read-back.
 //   3. set_curve_keys with three keys -> get_curve_keys returns them.
@@ -17,7 +17,7 @@
 //      (fixture) skeleton -> the dest carries the keys, the source is
 //      unchanged.
 // remove_curve is covered inside scenario 2 and the bone track of scenario 4
-// is read back through get_bone_track_keys, both beyond the plan's list.
+// is read back through get_bone_track_keys, both beyond the five scenarios above.
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -108,7 +108,7 @@ namespace
 	}
 }
 
-// The plan's step-1 test for the write handlers.
+// The base test for the write handlers.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FAnimationWriteTest,
 	"UE.MCP.Animation.Write",
@@ -351,8 +351,8 @@ bool FAnimationWriteTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	// Scenario 4: set_bone_track_keys with a constant key [0,0,10]; the plan
-	// reads the result back through GetBoneTransform at time 0.
+	// Scenario 4: set_bone_track_keys with a constant key [0,0,10]; read the
+	// result back through GetBoneTransform at time 0.
 	{
 		TSharedPtr<FJsonObject> Request = MakeWriteAssetRequest(BoneAnimPath);
 		Request->SetStringField(TEXT("boneName"), RootBoneName);

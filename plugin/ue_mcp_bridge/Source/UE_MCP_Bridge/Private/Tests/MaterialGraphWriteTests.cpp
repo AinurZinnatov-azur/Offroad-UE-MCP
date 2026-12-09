@@ -1,5 +1,4 @@
-// Coverage for the material graph write actions (plan 2026-12-09 phase 3,
-// task 2):
+// Coverage for the material graph write actions (the three actions below):
 //
 //   move_material_expression    - batch absolute/relative moves
 //   rename_material_expression  - node caption (Desc), object name intact
@@ -10,7 +9,7 @@
 // pass at the dispatch boundary. The fixture starts every expression at
 // (0, 0) because CreateTestGraphMaterial never sets editor positions: that is
 // what lets the absolute/relative/layout assertions prove movement from a
-// known state. Nothing is saved to disk (Global Constraints); cleanup marks
+// known state. Nothing is saved to disk; cleanup marks
 // the fixture package garbage with its dirty flag cleared. The engine layout
 // only arranges expressions reachable from material property inputs, so the
 // unconnected SpareConstant is the right sentinel for "positions untouched".

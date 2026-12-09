@@ -123,8 +123,8 @@ FString PinTypeToString(const FEdGraphPinType& PinType)
 	return PinType.PinCategory.ToString();
 }
 
-// The node's non-hidden pins re-read after every pin write (Global
-// Constraints): the caller sees the post-write state without a second call.
+// The node's non-hidden pins re-read after every pin write: the caller sees
+// the post-write state without a second call.
 TArray<TSharedPtr<FJsonValue>> BPNodePinArray(const UEdGraphNode* Node)
 {
 	TArray<TSharedPtr<FJsonValue>> Rows;
@@ -745,7 +745,7 @@ TSharedPtr<FJsonValue> FBlueprintHandlers::PromotePinToVariable(const TSharedPtr
 
 	FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
 
-	// Re-read as stored (Global Constraints): the variable description comes
+	// Re-read as stored: the variable description comes
 	// back from the blueprint, not from the request.
 	FString StoredType;
 	for (const FBPVariableDescription& Var : Blueprint->NewVariables)

@@ -8,7 +8,7 @@
  * naming rule has to match SessionRegistry's exactly or `--editor beta` would
  * mean one project to the server and another to the CLI.
  *
- * Resolution order is name first, path second, as the plan specifies. A name
+ * Resolution order is name first, path second. A name
  * is the more specific claim: a bare project name that also happens to be a
  * directory in cwd should address the registered editor, not the directory.
  */

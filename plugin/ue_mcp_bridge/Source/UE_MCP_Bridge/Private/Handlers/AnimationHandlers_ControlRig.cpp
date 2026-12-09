@@ -52,7 +52,7 @@
 namespace
 {
 	/** Windowed list response, the pagination the asset.list contract
-	 *  established (Global Constraints): totalMatched + offset + hasMore +
+	 *  established: totalMatched + offset + hasMore +
 	 *  nextOffset; only the requested slice goes into the payload. Same
 	 *  contract as AnimationHandlers_Read.cpp's MCPAnimSetPagedArray, named
 	 *  apart for the unity build. */

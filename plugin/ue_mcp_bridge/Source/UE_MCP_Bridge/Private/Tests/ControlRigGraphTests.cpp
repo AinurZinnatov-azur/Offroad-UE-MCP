@@ -2,7 +2,7 @@
 // by the engine's own factory (UControlRigBlueprintFactory::
 // CreateNewControlRigAsset, ControlRigEditor), which creates the package in
 // memory and marks it dirty without saving; the cleanup marks the package
-// garbage (Global Constraints). One animatable control goes into the hierarchy
+// garbage. One animatable control goes into the hierarchy
 // through URigHierarchyController so the hierarchy reads have something to
 // report, and the graph is edited end to end: a node added with a pin default,
 // its pins read back, two pins linked and unlinked both by pin pair and by

@@ -1,5 +1,5 @@
 // add_control_rig_track, list_control_rig_controls and the FindSequence-
-// ControlRig helper they share (phase 2, task 2 of the Monolith port plan).
+// ControlRig helper they share.
 //
 // The track is created through the engine's own
 // UControlRigSequencerEditorLibrary::FindOrCreateControlRigTrack so binding,
@@ -77,7 +77,7 @@ namespace
 		return RigClass;
 	}
 
-	// ─── set_control_rig_keys helpers (phase 2, task 3) ────────────────
+	// ─── set_control_rig_keys helpers ──────────────────────────────────
 
 	// The ERigControlType name, the same string list_control_rig_controls
 	// reports and set_control_rig_keys answers with.
@@ -141,7 +141,7 @@ namespace
 		};
 	}
 
-	// [roll, pitch, yaw], the order the plan's value spec uses.
+	// [roll, pitch, yaw].
 	TArray<TSharedPtr<FJsonValue>> ControlRigRotatorToJson(const FRotator& Value)
 	{
 		return {
@@ -379,7 +379,7 @@ namespace
 	// Read a control's value back from the section at a frame through
 	// Evaluate*Parameter - the same curves WriteControlRigKey wrote - and
 	// serialize it in the shape the caller wrote it, so the response carries
-	// the state after the write rather than the params (Global Constraints).
+	// the state after the write rather than the params.
 	// DisplayFrame is the response's frame (display rate); TickTime is the
 	// same frame in the section's tick resolution. Returns nullptr when the
 	// section has no channel for the control, so the caller fails instead of
@@ -821,7 +821,7 @@ TSharedPtr<FJsonValue> FSequencerHandlers::ListControlRigControls(const TSharedP
 }
 
 // set_control_rig_keys -- key a Control Rig control at frames and read the
-// keyed values back (phase 2, task 3 of the Monolith port plan).
+// keyed values back.
 //
 // Keys go straight into the actor's UMovieSceneControlRigParameterSection:
 // Add*ParameterKey writes the section's own curve storage (the curves
@@ -945,7 +945,7 @@ TSharedPtr<FJsonValue> FSequencerHandlers::SetControlRigKeys(const TSharedPtr<FJ
 	}
 
 	// The section stores tick-resolution frames; the params and the response
-	// speak the sequence's display rate (Global Constraints).
+	// speak the sequence's display rate.
 	const FFrameRate DisplayRate = MovieScene->GetDisplayRate();
 	const FFrameRate TickResolution = MovieScene->GetTickResolution();
 
@@ -987,8 +987,8 @@ TSharedPtr<FJsonValue> FSequencerHandlers::SetControlRigKeys(const TSharedPtr<FJ
 		ResponseKeys.Add(MakeShared<FJsonValueObject>(KeyObject));
 	}
 
-	// The response carries the values read back after the write, not the params
-	// (Global Constraints). Frames, not seconds.
+	// The response carries the values read back after the write, not the params.
+	// Frames, not seconds.
 	auto Result = MCPSuccess();
 	Result->SetStringField(TEXT("controlName"), ControlName);
 	Result->SetStringField(TEXT("type"), ControlRigControlTypeName(ControlType));

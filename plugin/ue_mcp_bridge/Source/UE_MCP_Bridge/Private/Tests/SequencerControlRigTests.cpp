@@ -1,11 +1,11 @@
 // Coverage for add_control_rig_track, list_control_rig_controls and
-// set_control_rig_keys (phase 2, tasks 2-3 of the Monolith port plan).
+// set_control_rig_keys.
 //
 // The fixture (SequencerTestFixture.h) builds everything in memory under
 // /Game/__UEMCPTest/ from the engine's own SkeletalCube mesh - its skeleton
 // carries Bone01/Bone02, so an FK rig bound to it gets one control per bone;
 // nothing is saved, and cleanup marks packages garbage with the dirty flag
-// cleared (Global Constraints). Helper names here are unique across the test
+// cleared. Helper names here are unique across the test
 // suite: the module builds as a unity build and anonymous namespaces merge
 // (SequencerBindingTests.cpp already defines RunSequencerHandler,
 // ResponseHasTrueFlag and MakeBindingRequest).
@@ -268,7 +268,7 @@ bool FSequencerControlRigTrackTest::RunTest(const FString& Parameters)
 	}
 
 	// Round 4: maxResults=1 pages a single control; hasMore and nextOffset say
-	// whether the walk continues (Global Constraints pagination).
+	// whether the walk continues.
 	TSharedPtr<FJsonObject> PageRequest = MakeControlRigListRequest(Sequence->GetPathName());
 	PageRequest->SetNumberField(TEXT("maxResults"), 1);
 	const TSharedPtr<FJsonObject> Page = RunControlRigHandler(
@@ -303,7 +303,7 @@ bool FSequencerControlRigTrackTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-// set_control_rig_keys (phase 2, task 3): key a Control Rig control at frames
+// set_control_rig_keys: key a Control Rig control at frames
 // and read the keyed values back. An FK rig on the cube exposes EulerTransform
 // controls; the test keys the first transform control at frame 0 and frame 30
 // and checks the read-back, then checks that an unknown control name and a
@@ -331,10 +331,10 @@ bool FSequencerControlRigKeysTest::RunTest(const FString& Parameters)
 	FMCPHandlerRegistry Registry;
 	FSequencerHandlers::RegisterHandlers(Registry);
 
-	// An FK Control Rig track on the cube (the task 2 setup). Keying needs the
-	// track to exist so the section has somewhere to put the key. The sequence
-	// is not open in Sequencer here either, so the engine logs the same "Can
-	// not open Sequencer" error while the track is added.
+	// An FK Control Rig track on the cube (the add_control_rig_track setup).
+	// Keying needs the track to exist so the section has somewhere to put the
+	// key. The sequence is not open in Sequencer here either, so the engine
+	// logs the same "Can not open Sequencer" error while the track is added.
 	AddExpectedError(
 		TEXT("Can not open Sequencer for the LevelSequence"),
 		EAutomationExpectedErrorFlags::Contains, /*Occurrences*/ 0);
@@ -397,8 +397,8 @@ bool FSequencerControlRigKeysTest::RunTest(const FString& Parameters)
 
 	// Key the control at frame 0 (location z 0) and frame 30 (location z 50).
 	// The response reads each value back through the section's Evaluate, so
-	// frame 30 must report z ~ 50 and frame 0 z ~ 0 (Global Constraints: the
-	// response carries the state after the write, not the params).
+	// frame 30 must report z ~ 50 and frame 0 z ~ 0: the response carries the
+	// state after the write, not the params.
 	{
 		TArray<TSharedPtr<FJsonValue>> Keys;
 		Keys.Add(MakeShared<FJsonValueObject>(MakeControlRigTransformKey(0.0, 0.0)));

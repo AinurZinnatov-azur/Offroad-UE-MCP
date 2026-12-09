@@ -1,9 +1,9 @@
-// Coverage for dump_sequence (phase 2, task 5 of the Monolith port plan).
+// Coverage for dump_sequence.
 //
 // The fixture (SequencerTestFixture.h) builds everything in memory under
 // /Game/__UEMCPTest/ from the engine's own SkeletalCube mesh; nothing is
-// saved and cleanup marks packages garbage with the dirty flag cleared
-// (Global Constraints). The keyed transform track is built here through the
+// saved and cleanup marks packages garbage with the dirty flag cleared. The
+// keyed transform track is built here through the
 // MovieScene API directly: the production set_sequence_keyframes speaks
 // seconds, the test writes the 40 per-frame keys itself through the
 // MovieScene API, converting display-rate frames to tick frames (the rates

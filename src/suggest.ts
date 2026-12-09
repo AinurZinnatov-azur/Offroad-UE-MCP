@@ -4,7 +4,7 @@
  * Shared by the full-mode dispatcher (src/types.ts) and the micro gateway
  * (src/lean-context.ts): both reject an unknown name and both should offer the
  * closest real names instead of leaving a weak model to guess. Ranking order
- * per the plan: exact case-insensitive match, then prefix, then substring,
+ * is: exact case-insensitive match, then prefix, then substring,
  * then Levenshtein distance <= 3. Deterministic; no dependencies.
  */
 

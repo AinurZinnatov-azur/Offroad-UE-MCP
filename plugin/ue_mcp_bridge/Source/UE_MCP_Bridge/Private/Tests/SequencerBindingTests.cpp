@@ -1,10 +1,10 @@
 // Coverage for add_sequence_binding and the animationPath parameter of
-// add_sequence_section (phase 2, task 1 of the Monolith port plan).
+// add_sequence_section.
 //
 // The fixture (SequencerTestFixture.h) builds everything in memory under
 // /Game/__UEMCPTest/ from the engine's own SkeletalCube mesh; nothing is
-// saved and cleanup marks packages garbage with the dirty flag cleared
-// (Global Constraints). Helper names here are unique across the test suite:
+// saved and cleanup marks packages garbage with the dirty flag cleared.
+// Helper names here are unique across the test suite:
 // the module builds as a unity build and anonymous namespaces merge.
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -79,7 +79,7 @@ bool FSequencerAddBindingTest::RunTest(const FString& Parameters)
 	UMovieScene* MovieScene = Sequence->GetMovieScene();
 	TestNotNull(TEXT("test sequence has a movie scene"), MovieScene);
 
-	// The component name comes off the actor's component, as the plan says.
+	// The component name comes off the actor's component.
 	USkeletalMeshComponent* MeshComponent = Actor->FindComponentByClass<USkeletalMeshComponent>();
 	TestNotNull(TEXT("skeletal cube has a skeletal mesh component"), MeshComponent);
 	if (!MeshComponent)

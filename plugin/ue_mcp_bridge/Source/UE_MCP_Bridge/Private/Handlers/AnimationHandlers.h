@@ -4,14 +4,14 @@
 #include "Dom/JsonValue.h"
 #include "Dom/JsonObject.h"
 
-/** Read and write handlers for the animation category (phase 2 of the
- *  Monolith port plan). Reads (task 6): AnimSequence metadata, notifies,
- *  curves and their keys, bone tracks, skeleton info and sockets. Writes
- *  (task 7): notifies, curves and their keys, bone track keys, and copying
- *  a bone pose between two sequences. Bodies ported from Monolith's
+/** Read and write handlers for the animation category. Reads: AnimSequence
+ *  metadata, notifies, curves and their keys, bone tracks, skeleton info
+ *  and sockets. Writes: notifies, curves and their keys, bone track keys,
+ *  and copying a bone pose between two sequences. Bodies ported from
+ *  Monolith's
  *  MonolithAnimationActions.cpp with the same Handle* names; the responses
  *  keep the Monolith field sets, camelCased to the bridge convention, with
- *  Global Constraints pagination added to the unbounded lists; every write
+ *  maxResults/offset pagination added to the unbounded lists; every write
  *  carries the affected state re-read after the write.
  *  Reads defined in AnimationHandlers_Read.cpp, writes in
  *  AnimationHandlers_Write.cpp, the Control Rig graph and hierarchy in

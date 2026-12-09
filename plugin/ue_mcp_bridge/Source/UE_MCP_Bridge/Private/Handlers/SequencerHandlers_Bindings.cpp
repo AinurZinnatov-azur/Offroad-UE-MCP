@@ -1,5 +1,5 @@
 // add_sequence_binding and the ResolveBinding helper it shares with the
-// Control Rig / bake actions (phase 2 of the Monolith port plan).
+// Control Rig / bake actions.
 //
 // A binding in a Level Sequence is a possessable on the sequence's
 // MovieScene. An actor binding possesses the actor; a component binding is a
@@ -137,7 +137,7 @@ FGuid FSequencerHandlers::ResolveBinding(
 }
 
 // ResolveBindingByName -- address a binding by the name it carries in the
-// sequence instead of by an actor in the level (phase 2, task 10).
+// sequence instead of by an actor in the level.
 //
 // The name is the binding's display name, UMovieScene::GetObjectDisplayName
 // (MovieScene.h:783, MovieScene.cpp:497-522): the ObjectsToDisplayNames
@@ -218,8 +218,8 @@ FGuid FSequencerHandlers::ResolveBindingByName(
 		return FGuid();
 	}
 
-	// A miss names what could have been addressed instead, capped so the error
-	// stays readable on a long sequence (task 10 asks for at most 20).
+	// A miss names what could have been addressed instead, capped at 20 so the
+	// error stays readable on a long sequence.
 	const int32 Shown = FMath::Min(AvailableNames.Num(), 20);
 	FString NameList;
 	for (int32 i = 0; i < Shown; ++i)
@@ -241,7 +241,7 @@ FGuid FSequencerHandlers::ResolveBindingByName(
 }
 
 // ReadBindingTargetParams -- the actorLabel/bindingName pair every action that
-// addresses a binding reads (phase 2, task 10).
+// addresses a binding reads.
 bool FSequencerHandlers::ReadBindingTargetParams(
 	const TSharedPtr<FJsonObject>& Params,
 	bool bRequireOne,

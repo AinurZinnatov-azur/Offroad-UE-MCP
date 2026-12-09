@@ -2,7 +2,7 @@
 // UE.MCP.Material.GraphWrite.*, UE.MCP.Material.ReplaceInstances.*).
 //
 // CreateTestGraphMaterial builds the graph the tests assert against, entirely
-// in memory under /Game/__UEMCPTest/ (Global Constraints):
+// in memory under /Game/__UEMCPTest/:
 //
 //   ScalarParameter "Rough" -> Multiply.A      Constant 0.5 -> Multiply.B
 //   Multiply -> Roughness (material output)

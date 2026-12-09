@@ -1,8 +1,8 @@
 // Portions adapted from Monolith (MIT, github.com/tumourlove/monolith).
 //
-// Write handlers for the animation category (phase 2, task 7 of the Monolith
-// port plan). The bodies are ported from Monolith's
-// MonolithAnimationActions.cpp and keep its Handle* names and field sets;
+// Write handlers for the animation category. The bodies are ported from
+// Monolith's MonolithAnimationActions.cpp and keep its Handle* names and
+// field sets;
 // the Monolith result convert became MCPSuccess/MCPError, parameter and
 // response field names are camelCased to the bridge convention, every write
 // runs inside an FScopedTransaction with the package marked dirty (no save),

@@ -106,28 +106,28 @@ private:
 	static class UEdGraph* FindGraph(class UBlueprint* Blueprint, const FString& GraphName);
 	static class UEdGraphNode* FindNodeByGuidOrName(class UEdGraph* Graph, const FString& NodeId);
 
-	// Phase 3 pin actions: resolve the target node, searching every graph when
+	// Pin actions: resolve the target node, searching every graph when
 	// GraphName is empty. OutError names what was searched on a miss. Shared
 	// by split/recombine/add/remove pin; defined in BlueprintHandlers_Pins.cpp.
 	static class UEdGraphNode* ResolveNodeForEdit(class UBlueprint* Blueprint, const FString& GraphName, const FString& NodeId, FString& OutError);
 
-	// Phase 3 (plan 2026-12-09, task 4): read-only graph search + variable
+	// Read-only graph search + variable
 	// reference audit, adapted from Monolith.
 	static TSharedPtr<FJsonValue> SearchBlueprintNodes(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> FindVariableReferences(const TSharedPtr<FJsonObject>& Params);
 
-	// Phase 3 (plan 2026-12-09, task 5): pin-structure edits on graph nodes,
+	// Pin-structure edits on graph nodes,
 	// adapted from Monolith.
 	static TSharedPtr<FJsonValue> SplitPin(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> RecombinePin(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> AddPin(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> RemovePin(const TSharedPtr<FJsonObject>& Params);
 
-	// Phase 3 (plan 2026-12-09, task 6): promote one pin to a member variable,
+	// Promote one pin to a member variable,
 	// adapted from Monolith (the Get/Set mapping follows the editor action).
 	static TSharedPtr<FJsonValue> PromotePinToVariable(const TSharedPtr<FJsonObject>& Params);
 
-	// Phase 3 (plan 2026-12-09, task 7): retype a member variable
+	// Retype a member variable
 	// (Monolith set_variable_type) and bind a custom event carrying the
 	// delegate's signature to a delegate pin (Monolith add_event_for_delegate).
 	static TSharedPtr<FJsonValue> SetVariableType(const TSharedPtr<FJsonObject>& Params);

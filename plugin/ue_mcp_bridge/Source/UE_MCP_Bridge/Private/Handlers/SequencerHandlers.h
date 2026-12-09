@@ -18,7 +18,7 @@ public:
 	 *  With bCreate the binding is created when missing (wrapped in a
 	 *  transaction); with bCreate=false a miss is an error in OutError and an
 	 *  invalid guid is returned. Shared by the binding, Control Rig and bake
-	 *  actions (phase 2 of the Monolith port plan). */
+	 *  actions. */
 	static FGuid ResolveBinding(
 		ULevelSequence* Sequence,
 		const FString& ActorLabel,
@@ -37,8 +37,7 @@ public:
 	 *  a child component binding. There is no fallback between the two ways
 	 *  of naming a binding: actorLabel is never matched here and bindingName
 	 *  never among actors. A miss lists up to 20 available binding names,
-	 *  several bindings sharing the name answer as ambiguous with their count
-	 *  (phase 2, task 10). */
+	 *  several bindings sharing the name answer as ambiguous with their count. */
 	static FGuid ResolveBindingByName(
 		ULevelSequence* Sequence,
 		const FString& BindingName,
@@ -83,10 +82,10 @@ private:
 	static TSharedPtr<FJsonValue> AddControlRigTrack(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> ListControlRigControls(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> SetControlRigKeys(const TSharedPtr<FJsonObject>& Params);
-	// Bake and read back a baked pose (phase 2, task 4).
+	// Bake and read back a baked pose.
 	// Defined in SequencerHandlers_Bake.cpp.
 	static TSharedPtr<FJsonValue> BakeSequenceToAnim(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> GetAnimPose(const TSharedPtr<FJsonObject>& Params);
-	// The compact sequence dump (phase 2, task 5). Defined in SequencerHandlers_Dump.cpp.
+	// The compact sequence dump. Defined in SequencerHandlers_Dump.cpp.
 	static TSharedPtr<FJsonValue> DumpSequence(const TSharedPtr<FJsonObject>& Params);
 };

@@ -2218,11 +2218,11 @@ TSharedPtr<FJsonValue> FBlueprintHandlers::AutoLayoutGraph(const TSharedPtr<FJso
 }
 
 // ---------------------------------------------------------------------------
-// Phase 3 (plan 2026-12-09, task 4): search_blueprint_nodes and
+// search_blueprint_nodes and
 // find_variable_references, adapted from Monolith's HandleSearchNodes /
 // HandleFindVariableReferences (MonolithBlueprintActions.cpp), plus the two
-// shared helpers declared in BlueprintHandlers_Internal.h for the tasks that
-// follow (pin surgery, variable type, components).
+// shared helpers declared in BlueprintHandlers_Internal.h for the handlers
+// that follow (pin surgery, variable type, components).
 // ---------------------------------------------------------------------------
 
 FString ClassifyGraphType(const UBlueprint* Blueprint, const UEdGraph* Graph)
@@ -2243,7 +2243,7 @@ FString ClassifyGraphType(const UBlueprint* Blueprint, const UEdGraph* Graph)
 	{
 		return TEXT("macro");
 	}
-	// Not in the plan's five-value list, but a real top-level kind: every BP
+	// Not in the classifier's other five kinds, but a real top-level kind: every BP
 	// with an event dispatcher owns one. Folding it into "macro"/"event"
 	// would report a wrong answer on a common graph.
 	if (Blueprint->DelegateSignatureGraphs.Contains(Graph))
@@ -2631,7 +2631,7 @@ bool BPGraphHasCustomEventNamed(UBlueprint* Blueprint, const FName& EventName)
 	return false;
 }
 
-// Phase 3 (plan 2026-12-09, task 7): create a custom event carrying the
+// Create a custom event carrying the
 // delegate's signature and bind it to the node's delegate pin, adapted from
 // Monolith's add_event_for_delegate (the same construction the editor's
 // "Create matching event" uses).

@@ -1,5 +1,5 @@
 // Coverage for the read-only material graph inspection actions
-// (plan 2026-12-09 phase 3, task 1):
+// (the four actions below):
 //
 //   get_material_connection_graph       - flat connection rows, paginated
 //   get_material_expression_connections - one expression's inputs + consumers
@@ -10,7 +10,7 @@
 // ScalarParameter "Rough" -> Multiply.{A,B}; Multiply -> Roughness;
 // VectorParameter "Tint" -> BaseColor and -> Multiply2 -> EmissiveColor; one
 // unconnected Constant. The Tint diamond is what the trace test needs: two
-// legitimate paths, no cycle. Nothing is saved to disk (Global Constraints);
+// legitimate paths, no cycle. Nothing is saved to disk;
 // the actions under test are read-only, so no transactions either.
 
 #if WITH_DEV_AUTOMATION_TESTS

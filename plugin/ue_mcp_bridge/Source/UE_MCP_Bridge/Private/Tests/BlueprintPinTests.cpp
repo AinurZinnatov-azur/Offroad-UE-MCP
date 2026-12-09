@@ -5,7 +5,7 @@
 //   add_pin       - grow a node that supports pin addition (Sequence)
 //   remove_pin    - remove one of those pins again
 //
-// Negative cases per the plan's review focus: splitting a non-struct pin and
+// Negative cases: splitting a non-struct pin and
 // removing a pin on a node without pin-removal support must fail with the
 // node's pins untouched.
 //
@@ -14,7 +14,7 @@
 // the shipped add_node handler like the task-4 tests. The split target is
 // located by its declared type (a struct-FVector input pin), not by a
 // hardcoded name: FTransform's reflected members are Rotation/Translation/
-// Scale3D, and the plan's "Location" is the editor display label.
+// Scale3D, and "Location" is only the editor's display label.
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -139,8 +139,8 @@ namespace
 		return Names;
 	}
 
-	// First input pin of struct-FVector type (the splittable "Location" the
-	// plan means). Empty when absent.
+	// First input pin of struct-FVector type (the splittable "Location").
+	// Empty when absent.
 	FString BPinsVectorInputPinName(UEdGraphNode* Node)
 	{
 		if (!Node)
@@ -435,7 +435,7 @@ bool FBlueprintPinsAddRemoveTest::RunTest(const FString& Parameters)
 	}
 
 	// add_pin on the Sequence grows a new exec output ("then_2" after the
-	// default then_0/then_1; plan Step 1).
+	// default then_0/then_1).
 	{
 		TSharedPtr<FJsonObject> Request = BPinsRequest(TEXT("blueprintPath"), BPPath);
 		Request->SetStringField(TEXT("graphName"), TEXT("EventGraph"));

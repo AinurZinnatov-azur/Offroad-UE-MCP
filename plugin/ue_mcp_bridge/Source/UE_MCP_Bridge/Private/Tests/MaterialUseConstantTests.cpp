@@ -9,8 +9,8 @@
 // UMaterialGraphNode_Root::UpdateInputUseConstant does when the editor links
 // a root pin.
 //
-// The material exists only in memory under /Game/__UEMCPTest/ (Global
-// Constraints): nothing is written to disk or saved, and cleanup marks the
+// The material exists only in memory under /Game/__UEMCPTest/: nothing is
+// written to disk or saved, and cleanup marks the
 // package garbage with its dirty flag cleared instead of calling
 // ObjectTools::ForceDeleteObjects, which crashes the editor on unsaved assets.
 
@@ -27,7 +27,7 @@
 namespace
 {
 	// Marks the test material's package garbage with the dirty flag cleared so
-	// the next GC unloads it without a save prompt (Global Constraints).
+	// the next GC unloads it without a save prompt.
 	void MarkTestMaterialPackageGarbage(UMaterial* Material)
 	{
 		if (!Material)

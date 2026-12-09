@@ -1,5 +1,5 @@
-// Coverage for the material replace + instance listing actions (plan
-// 2026-12-09 phase 3, task 3):
+// Coverage for the material replace + instance listing actions
+// (the two actions below):
 //
 //   replace_material_expression - swap one expression for a new class,
 //                                 keeping its links (Review Focus: an output
@@ -301,8 +301,8 @@ bool FMaterialReplaceInstancesListTest::RunTest(const FString& Parameters)
 	FMCPHandlerRegistry Registry;
 	FMaterialHandlers::RegisterHandlers(Registry);
 
-	// Pick the target from /Engine through the registry itself (plan: no
-	// hardcoded path). Prefer a material with two or more MaterialInstanceConstant
+	// Pick the target from /Engine through the registry itself (no hardcoded
+	// path). Prefer a material with two or more MaterialInstanceConstant
 	// children so the pagination branch runs; any material with at least one
 	// keeps the rest of the assertions honest. Nothing in /Engine is modified.
 	IAssetRegistry* AssetRegistry = nullptr;

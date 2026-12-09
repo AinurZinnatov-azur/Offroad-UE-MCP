@@ -1,5 +1,5 @@
 // Coverage for the blueprint variable-type and delegate-event actions
-// (plan 2026-12-09 phase 3, task 7):
+// (set_variable_type and add_event_for_delegate):
 //
 //   set_variable_type      - retype a member variable through the shared
 //                            MakePinType grammar; the response and the stored
@@ -141,7 +141,7 @@ bool FBlueprintVarDelSetTypeTest::RunTest(const FString& Parameters)
 
 	// Fixture content via the shipped handlers: float variable Health with one
 	// Get and one Set in EventGraph - exactly the "variable used by nodes"
-	// case from the plan's review focus.
+	// case.
 	{
 		TSharedPtr<FJsonObject> Request = BVarDelRequest(TEXT("path"), BPPath);
 		Request->SetStringField(TEXT("name"), TEXT("Health"));
@@ -217,7 +217,7 @@ bool FBlueprintVarDelSetTypeTest::RunTest(const FString& Parameters)
 	}
 
 	// Unknown variable: a miss naming what was searched and listing the
-	// available variables (Global Constraints).
+	// available variables.
 	{
 		TSharedPtr<FJsonObject> Request = BVarDelRequest(TEXT("blueprintPath"), BPPath);
 		Request->SetStringField(TEXT("variableName"), TEXT("NotAVariable"));
@@ -278,7 +278,7 @@ bool FBlueprintVarDelEventTest::RunTest(const FString& Parameters)
 	}
 
 	// The event is created, carries the signature parameters, and is bound to
-	// the delegate pin (plan Step 1).
+	// the delegate pin.
 	{
 		TSharedPtr<FJsonObject> Request = BVarDelRequest(TEXT("blueprintPath"), BPPath);
 		Request->SetStringField(TEXT("graphName"), TEXT("EventGraph"));
@@ -346,7 +346,7 @@ bool FBlueprintVarDelEventTest::RunTest(const FString& Parameters)
 
 	// A node without a delegate pin: without pinName the action cannot know
 	// which pin to bind, so it refuses; with pinName it refuses the
-	// non-delegate pin (plan Step 1: "node without a delegate pin -> error").
+	// non-delegate pin.
 	{
 		const FString PrintNodeId = BVarDelPlaceNode(this, Registry, BPPath, TEXT("CallFunction"),
 			[&]()
@@ -368,7 +368,7 @@ bool FBlueprintVarDelEventTest::RunTest(const FString& Parameters)
 				TestFalse(TEXT("no delegate pin fails"), SuccessFlag(Result));
 				FString Error;
 				// The refusal names what was searched and lists the available
-				// input pins (Global Constraints miss contract).
+				// input pins.
 				TestTrue(TEXT("refusal says the node is not a delegate node"),
 					Result->TryGetStringField(TEXT("error"), Error) && Error.Contains(TEXT("not a delegate node")));
 				TestTrue(TEXT("refusal lists the input pins"),

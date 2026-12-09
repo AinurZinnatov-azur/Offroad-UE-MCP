@@ -1,10 +1,10 @@
-// Shared fixture for the UE.MCP.Editor.Sequencer.* automation tests (phase 2
-// of the Monolith port plan). Engine content only, no Offroad assets: the
+// Shared fixture for the UE.MCP.Editor.Sequencer.* automation tests. Engine
+// content only, no Offroad assets: the
 // skeletal mesh is the engine's own /Engine/EngineMeshes/SkeletalCube, and
 // every package is created in memory under /Game/__UEMCPTest/. Nothing is
 // saved to disk. CleanupTestObjects marks packages garbage with the dirty flag
 // cleared instead of calling ObjectTools::ForceDeleteObjects, which crashes the
-// editor on unsaved assets (Global Constraints).
+// editor on unsaved assets.
 //
 // Functions are inline in a named namespace: the module builds as a unity
 // build, so anonymous-namespace helpers in a header shared by two .cpp files
@@ -62,8 +62,8 @@ namespace UEMCPTest
 	}
 
 	/** Create an in-memory AnimSequence at /Game/__UEMCPTest/<Name> bound to
-	 *  the engine SkeletalCube's skeleton (phase 2, task 6 of the Monolith
-	 *  port plan). Authored through IAnimationDataController - the same
+	 *  the engine SkeletalCube's skeleton. Authored through
+	 *  IAnimationDataController - the same
 	 *  interface the read handlers go through - at 30 fps: NumFrames frames of
 	 *  root bone transforms (index 0 of the reference skeleton, zero position
 	 *  / identity rotation / unit scale on every frame) plus one float curve
