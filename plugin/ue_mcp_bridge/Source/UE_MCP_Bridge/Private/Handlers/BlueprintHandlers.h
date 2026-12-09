@@ -126,4 +126,10 @@ private:
 	// Phase 3 (plan 2026-12-09, task 6): promote one pin to a member variable,
 	// adapted from Monolith (the Get/Set mapping follows the editor action).
 	static TSharedPtr<FJsonValue> PromotePinToVariable(const TSharedPtr<FJsonObject>& Params);
+
+	// Phase 3 (plan 2026-12-09, task 7): retype a member variable
+	// (Monolith set_variable_type) and bind a custom event carrying the
+	// delegate's signature to a delegate pin (Monolith add_event_for_delegate).
+	static TSharedPtr<FJsonValue> SetVariableType(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> AddEventForDelegate(const TSharedPtr<FJsonObject>& Params);
 };

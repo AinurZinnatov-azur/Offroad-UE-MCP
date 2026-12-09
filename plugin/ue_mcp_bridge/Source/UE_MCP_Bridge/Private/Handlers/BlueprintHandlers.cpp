@@ -1,3 +1,5 @@
+// Portions adapted from Monolith (MIT, github.com/tumourlove/monolith).
+
 #include "BlueprintHandlers.h"
 #include "BlueprintHandlers_Internal.h"
 #include "HandlerRegistry.h"
@@ -43,6 +45,7 @@
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Misc/MessageDialog.h"
+#include "Misc/ConfigCacheIni.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Kismet/KismetMathLibrary.h"
@@ -163,6 +166,11 @@ void FBlueprintHandlers::RegisterHandlers(FMCPHandlerRegistry& Registry)
 	// Phase 3 (plan 2026-12-09, task 6): promote a pin to a member variable,
 	// adapted from Monolith.
 	Registry.RegisterHandler(TEXT("promote_pin_to_variable"), &PromotePinToVariable);
+
+	// Phase 3 (plan 2026-12-09, task 7): variable retyping + delegate events,
+	// adapted from Monolith.
+	Registry.RegisterHandler(TEXT("set_variable_type"), &SetVariableType);
+	Registry.RegisterHandler(TEXT("add_event_for_delegate"), &AddEventForDelegate);
 }
 
 // ---------------------------------------------------------------------------
@@ -1399,6 +1407,106 @@ TSharedPtr<FJsonValue> FBlueprintHandlers::AddVariable(const TSharedPtr<FJsonObj
 	{
 		return MCPError(TEXT("Failed to add variable - FBlueprintEditorUtils::AddMemberVariable returned false"));
 	}
+}
+
+// Phase 3 (plan 2026-12-09, task 7): retype a member variable, adapted from
+// Monolith's set_variable_type but parsed through our MakePinType grammar
+// (Monolith's MonolithPinTypeGrammar is not carried over).
+TSharedPtr<FJsonValue> FBlueprintHandlers::SetVariableType(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (auto Err = RequireStringAlt(Params, TEXT("blueprintPath"), TEXT("assetPath"), AssetPath)) return Err;
+	FString VarNameStr;
+	if (auto Err = RequireStringAlt(Params, TEXT("variableName"), TEXT("name"), VarNameStr)) return Err;
+	FString TypeStr;
+	if (auto Err = RequireString(Params, TEXT("type"), TypeStr)) return Err;
+
+	UBlueprint* Blueprint = LoadBlueprint(AssetPath);
+	if (!Blueprint)
+	{
+		return MCPError(FString::Printf(TEXT("Blueprint not found: %s"), *AssetPath));
+	}
+
+	const FName VarName(*VarNameStr);
+	FBPVariableDescription* Existing = nullptr;
+	TArray<FString> Available;
+	for (FBPVariableDescription& Var : Blueprint->NewVariables)
+	{
+		if (Var.VarName == VarName)
+		{
+			Existing = &Var;
+		}
+		if (Available.Num() < 20)
+		{
+			Available.Add(Var.VarName.ToString());
+		}
+	}
+	if (!Existing)
+	{
+		return MCPError(FString::Printf(TEXT("Variable not found: %s (variables: %s)"),
+			*VarNameStr, Available.IsEmpty() ? TEXT("(none)") : *FString::Join(Available, TEXT(", "))));
+	}
+	const FString OldType = PinTypeToString(Existing->VarType);
+
+	FEdGraphPinType NewType = MakePinType(TypeStr);
+	if (NewType.PinCategory == NAME_None)
+	{
+		return MCPError(FString::Printf(TEXT("Unrecognized variable type: '%s'. Use a known type (Bool, Int, Float, String, Name, Text, Byte, Object, Vector, Rotator, Transform, GameplayTag, etc.) or a full class/struct path."), *TypeStr));
+	}
+
+	// FBlueprintEditorUtils::ChangeMemberVariableType confirms with a modal
+	// dialog (VerifyUserWantsVariableTypeChanged) whenever any node references
+	// the variable. A bridge call has no user to click it, so suppress that
+	// one dialog in GConfig memory for the duration of the call - no Flush,
+	// so nothing reaches the editor's ini on disk and the previous value is
+	// restored afterwards.
+	const TCHAR* SuppressSection = TEXT("SuppressableDialogs");
+	const TCHAR* SuppressKey = TEXT("ChangeVariableType_Warning");
+	bool bPrevSuppress = false;
+	const bool bHadSuppressValue = GConfig->GetBool(SuppressSection, SuppressKey, bPrevSuppress, GEditorPerProjectIni);
+	GConfig->SetBool(SuppressSection, SuppressKey, true, GEditorPerProjectIni);
+
+	// The engine call opens its own FScopedTransaction and Modify()s the
+	// blueprint, and reconstructs every VariableGet/Set that references it.
+	FBlueprintEditorUtils::ChangeMemberVariableType(Blueprint, VarName, NewType);
+
+	if (bHadSuppressValue)
+	{
+		GConfig->SetBool(SuppressSection, SuppressKey, bPrevSuppress, GEditorPerProjectIni);
+	}
+	else
+	{
+		GConfig->RemoveKey(SuppressSection, SuppressKey, GEditorPerProjectIni);
+	}
+
+	// Re-read as stored (Global Constraints): ChangeMemberVariableType is void
+	// and silently no-ops when the requested type equals the current one, so
+	// the stored description decides success.
+	const FEdGraphPinType* StoredType = nullptr;
+	for (const FBPVariableDescription& Var : Blueprint->NewVariables)
+	{
+		if (Var.VarName == VarName)
+		{
+			StoredType = &Var.VarType;
+			break;
+		}
+	}
+	if (!StoredType || !(*StoredType == NewType))
+	{
+		return MCPError(FString::Printf(TEXT("Failed to change the type of variable '%s' to '%s' (stored: %s)."),
+			*VarNameStr, *TypeStr, StoredType ? *PinTypeToString(*StoredType) : TEXT("<missing>")));
+	}
+
+	FKismetEditorUtilities::CompileBlueprint(Blueprint);
+	SaveAssetPackage(Blueprint);
+
+	auto Result = MCPSuccess();
+	MCPSetUpdated(Result);
+	Result->SetStringField(TEXT("blueprintPath"), Blueprint->GetPathName());
+	Result->SetStringField(TEXT("name"), VarName.ToString());
+	Result->SetStringField(TEXT("type"), PinTypeToString(*StoredType));
+	Result->SetStringField(TEXT("oldType"), OldType);
+	return MCPResult(Result);
 }
 
 TSharedPtr<FJsonValue> FBlueprintHandlers::AddComponent(const TSharedPtr<FJsonObject>& Params)

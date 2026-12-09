@@ -34,6 +34,8 @@
 #include "K2Node_CallDelegate.h"
 #include "K2Node_BaseMCDelegate.h"
 #include "K2Node_ConstructObjectFromClass.h"
+#include "Engine/MemberReference.h"
+#include "ScopedTransaction.h"
 #include "UObject/UnrealType.h"
 #include "UObject/Package.h"
 #include "UObject/TopLevelAssetPath.h"
@@ -2601,5 +2603,234 @@ TSharedPtr<FJsonValue> FBlueprintHandlers::FindVariableReferences(const TSharedP
 	Result->SetBoolField(TEXT("hasMore"), NextOffset < TotalMatched);
 	Result->SetNumberField(TEXT("nextOffset"), NextOffset);
 	Result->SetArrayField(TEXT("references"), Page);
+	return MCPResult(Result);
+}
+
+// True when a UK2Node_CustomEvent with this function name already exists in
+// any graph of the blueprint. File-local (used only by AddEventForDelegate
+// below) - not a copy of a shared helper.
+bool BPGraphHasCustomEventNamed(UBlueprint* Blueprint, const FName& EventName)
+{
+	TArray<UEdGraph*> AllGraphs;
+	Blueprint->GetAllGraphs(AllGraphs);
+	for (const UEdGraph* Graph : AllGraphs)
+	{
+		if (!Graph)
+		{
+			continue;
+		}
+		for (const UEdGraphNode* Node : Graph->Nodes)
+		{
+			const UK2Node_CustomEvent* CustomEvent = Cast<UK2Node_CustomEvent>(Node);
+			if (CustomEvent && CustomEvent->CustomFunctionName == EventName)
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+// Phase 3 (plan 2026-12-09, task 7): create a custom event carrying the
+// delegate's signature and bind it to the node's delegate pin, adapted from
+// Monolith's add_event_for_delegate (the same construction the editor's
+// "Create matching event" uses).
+TSharedPtr<FJsonValue> FBlueprintHandlers::AddEventForDelegate(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (auto Err = RequireStringAlt(Params, TEXT("blueprintPath"), TEXT("assetPath"), AssetPath)) return Err;
+	FString NodeId;
+	if (auto Err = RequireStringAlt(Params, TEXT("nodeId"), TEXT("nodeName"), NodeId)) return Err;
+	const FString GraphName = OptionalString(Params, TEXT("graphName"), TEXT(""));
+	const FString PinName = OptionalString(Params, TEXT("pinName"), TEXT(""));
+	const FString RequestedEventName = OptionalString(Params, TEXT("eventName"), TEXT(""));
+	const bool bReplaceExisting = OptionalBool(Params, TEXT("replaceExisting"), false);
+
+	UBlueprint* Blueprint = LoadBlueprint(AssetPath);
+	if (!Blueprint)
+	{
+		return MCPError(FString::Printf(TEXT("Blueprint not found: %s"), *AssetPath));
+	}
+	FString ResolveError;
+	UEdGraphNode* SourceNode = ResolveNodeForEdit(Blueprint, GraphName, NodeId, ResolveError);
+	if (!SourceNode)
+	{
+		return MCPError(ResolveError);
+	}
+
+	UEdGraph* Graph = SourceNode->GetGraph();
+	const UEdGraphSchema* GraphSchema = Graph ? Graph->GetSchema() : nullptr;
+	if (!GraphSchema || GraphSchema->GetGraphType(Graph) != GT_Ubergraph)
+	{
+		return MCPError(FString::Printf(TEXT("Node '%s' is in graph '%s', which is not an event graph; custom events can only live in event graphs."),
+			*SourceNode->GetName(), Graph ? *Graph->GetName() : TEXT("?")));
+	}
+
+	// Find the delegate pin and resolve its signature. A multicast-delegate
+	// node (AddDelegate/AssignDelegate/CallDelegate/...) carries the pin and
+	// signature itself; any other node needs an explicit PC_Delegate input.
+	UEdGraphPin* DelegatePin = nullptr;
+	const UFunction* Signature = nullptr;
+	FString DelegateLabel;
+	if (UK2Node_BaseMCDelegate* MCNode = Cast<UK2Node_BaseMCDelegate>(SourceNode))
+	{
+		if (PinName.IsEmpty())
+		{
+			DelegatePin = MCNode->GetDelegatePin();
+			Signature = MCNode->GetDelegateSignature();
+			DelegateLabel = MCNode->GetPropertyName().ToString();
+			if (!DelegatePin)
+			{
+				return MCPError(FString::Printf(TEXT("Node '%s' (%s) has no delegate input pin; Call/Clear delegate nodes cannot bind an event."),
+					*SourceNode->GetName(), *SourceNode->GetClass()->GetName()));
+			}
+		}
+	}
+	if (!DelegatePin)
+	{
+		if (PinName.IsEmpty())
+		{
+			TArray<FString> InputNames;
+			for (const UEdGraphPin* Candidate : SourceNode->Pins)
+			{
+				if (Candidate && !Candidate->bHidden && Candidate->Direction == EGPD_Input && InputNames.Num() < 20)
+				{
+					InputNames.Add(Candidate->PinName.ToString());
+				}
+			}
+			return MCPError(FString::Printf(TEXT("Node '%s' (%s) is not a delegate node; pass pinName naming its delegate input. Input pins: %s"),
+				*SourceNode->GetNodeTitle(ENodeTitleType::FullTitle).ToString(), *SourceNode->GetClass()->GetName(),
+				InputNames.IsEmpty() ? TEXT("(none)") : *FString::Join(InputNames, TEXT(", "))));
+		}
+		FString PinError;
+		DelegatePin = FindPinForEdit(SourceNode, PinName, PinError);
+		if (!DelegatePin)
+		{
+			return MCPError(PinError);
+		}
+		if (DelegatePin->PinType.PinCategory != UEdGraphSchema_K2::PC_Delegate)
+		{
+			return MCPError(FString::Printf(TEXT("Pin '%s' on node '%s' is %s, not a delegate pin."),
+				*DelegatePin->PinName.ToString(), *SourceNode->GetNodeTitle(ENodeTitleType::FullTitle).ToString(),
+				*DelegatePin->PinType.PinCategory.ToString()));
+		}
+		Signature = FMemberReference::ResolveSimpleMemberReference<UFunction>(
+			DelegatePin->PinType.PinSubCategoryMemberReference, Blueprint->SkeletonGeneratedClass);
+		DelegateLabel = DelegatePin->PinName.ToString();
+	}
+
+	if (!Signature)
+	{
+		return MCPError(FString::Printf(TEXT("Could not resolve the delegate signature for '%s'. If the delegate is a dispatcher on this Blueprint, compile it first."),
+			*DelegateLabel));
+	}
+
+	if (DelegatePin->LinkedTo.Num() > 0 && !bReplaceExisting)
+	{
+		return MCPError(FString::Printf(TEXT("Delegate pin '%s' on '%s' is already connected; pass replaceExisting=true to replace the link."),
+			*DelegatePin->PinName.ToString(), *SourceNode->GetName()));
+	}
+
+	FName EventName;
+	if (RequestedEventName.IsEmpty())
+	{
+		EventName = FBlueprintEditorUtils::FindUniqueKismetName(Blueprint, FString::Printf(TEXT("%s_Event"), *DelegateLabel));
+	}
+	else
+	{
+		if (BPGraphHasCustomEventNamed(Blueprint, FName(*RequestedEventName)))
+		{
+			return MCPError(FString::Printf(TEXT("A custom event named '%s' already exists in this Blueprint."), *RequestedEventName));
+		}
+		EventName = FName(*RequestedEventName);
+	}
+
+	// Default slot relative to the delegate node; a replacement event or a
+	// second event for the same node would land exactly on the previous one,
+	// so step down until the slot is free (Monolith's anti-collision).
+	int32 PosX = SourceNode->NodePosX - 400;
+	int32 PosY = SourceNode->NodePosY + 200;
+	if (Graph)
+	{
+		for (int32 Attempt = 0; Attempt < 32; ++Attempt)
+		{
+			const bool bOccupied = Graph->Nodes.ContainsByPredicate([PosX, PosY](const UEdGraphNode* Other)
+			{
+				return Other && Other->NodePosX == PosX && Other->NodePosY == PosY;
+			});
+			if (!bOccupied)
+			{
+				break;
+			}
+			PosY += 200;
+		}
+	}
+
+	const UEdGraphSchema_K2* K2Schema = GetDefault<UEdGraphSchema_K2>();
+	FScopedTransaction Transaction(NSLOCTEXT("UEMCPBridge", "BlueprintAddEventForDelegate", "Blueprint: add event for delegate"));
+	Blueprint->Modify();
+	if (Graph)
+	{
+		Graph->Modify();
+	}
+	if (bReplaceExisting)
+	{
+		DelegatePin->BreakAllPinLinks(/*bNotifyNodes=*/true);
+	}
+
+	// CreateFromFunction allocates the node, its exec + delegate output, and
+	// one user pin per non-out parameter of the signature (K2Node_CustomEvent).
+	UK2Node_CustomEvent* Event = UK2Node_CustomEvent::CreateFromFunction(
+		FVector2D(static_cast<double>(PosX), static_cast<double>(PosY)), Graph, EventName.ToString(), Signature, /*bSelectNewNode=*/false);
+	if (!Event)
+	{
+		return MCPError(FString::Printf(TEXT("UK2Node_CustomEvent::CreateFromFunction returned null for '%s'."), *EventName.ToString()));
+	}
+
+	UEdGraphPin* EventDelegateOut = Event->FindPin(UK2Node_Event::DelegateOutputName);
+	const bool bConnected = EventDelegateOut && K2Schema->TryCreateConnection(EventDelegateOut, DelegatePin);
+
+	FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
+	FKismetEditorUtilities::CompileBlueprint(Blueprint);
+	SaveAssetPackage(Blueprint);
+
+	// The event's parameters as stored: its user pins are one output per
+	// signature parameter (exec and the delegate output excluded).
+	TArray<TSharedPtr<FJsonValue>> ParameterRows;
+	for (const UEdGraphPin* Pin : Event->Pins)
+	{
+		if (!Pin || Pin->Direction != EGPD_Output
+			|| Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Exec
+			|| Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Delegate)
+		{
+			continue;
+		}
+		TSharedPtr<FJsonObject> Row = MakeShared<FJsonObject>();
+		Row->SetStringField(TEXT("name"), Pin->PinName.ToString());
+		Row->SetStringField(TEXT("type"), PinTypeToString(Pin->PinType));
+		ParameterRows.Add(MakeShared<FJsonValueObject>(Row));
+	}
+
+	auto Result = MCPSuccess();
+	MCPSetCreated(Result);
+	Result->SetStringField(TEXT("blueprintPath"), Blueprint->GetPathName());
+	Result->SetStringField(TEXT("graph"), Graph ? Graph->GetName() : FString());
+	Result->SetStringField(TEXT("eventNodeId"), Event->NodeGuid.ToString());
+	Result->SetStringField(TEXT("eventName"), Event->CustomFunctionName.ToString());
+	Result->SetStringField(TEXT("signature"), Signature->GetName());
+	Result->SetArrayField(TEXT("parameters"), ParameterRows);
+	Result->SetBoolField(TEXT("connected"), bConnected);
+	Result->SetStringField(TEXT("delegateNodeId"), SourceNode->NodeGuid.ToString());
+	Result->SetStringField(TEXT("delegatePin"), DelegatePin->PinName.ToString());
+	// Rollback: delete the created event by guid.
+	TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
+	Payload->SetStringField(TEXT("path"), AssetPath);
+	Payload->SetStringField(TEXT("graphName"), Graph ? Graph->GetName() : TEXT("EventGraph"));
+	Payload->SetStringField(TEXT("nodeId"), Event->NodeGuid.ToString());
+	MCPSetRollback(Result, TEXT("delete_node"), Payload);
+	if (!bConnected)
+	{
+		Result->SetStringField(TEXT("warning"), TEXT("Event created but the schema refused the delegate link; inspect with read_graph and connect manually."));
+	}
 	return MCPResult(Result);
 }
