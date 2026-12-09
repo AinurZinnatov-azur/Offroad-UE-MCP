@@ -136,6 +136,133 @@ FGuid FSequencerHandlers::ResolveBinding(
 	return ComponentGuid;
 }
 
+// ResolveBindingByName -- address a binding by the name it carries in the
+// sequence instead of by an actor in the level (phase 2, task 10).
+//
+// Every binding kind carries its display name on the FMovieSceneBinding:
+// UMovieScene::AddPossessable (MovieScene.cpp:363) and AddSpawnable
+// (MovieScene.cpp:275) each insert an FMovieSceneBinding built from the
+// possessable's/spawnable's name, and a 5.5 custom binding is created the same
+// way - SequencerUtilities.cpp:2700 adds a possessable for it "even if the
+// custom binding is a 'spawnable' one". So one walk over
+// UMovieScene::GetBindings() (MovieScene.h:758) answers all three kinds.
+//
+// Top level only: a child component binding is a possessable whose parent
+// guid is set (FMovieScenePossessable::GetParent, MovieScenePossessable.h:138).
+FGuid FSequencerHandlers::ResolveBindingByName(
+	ULevelSequence* Sequence,
+	const FString& BindingName,
+	FString& OutError)
+{
+	OutError.Reset();
+	if (!Sequence)
+	{
+		OutError = TEXT("Sequence is null");
+		return FGuid();
+	}
+	UMovieScene* MovieScene = Sequence->GetMovieScene();
+	if (!MovieScene)
+	{
+		OutError = TEXT("LevelSequence has no MovieScene");
+		return FGuid();
+	}
+
+	TArray<FGuid> Matches;
+	TArray<FString> AvailableNames;
+	for (const FMovieSceneBinding& Binding : MovieScene->GetBindings())
+	{
+		const FGuid BindingGuid = Binding.GetObjectGuid();
+		if (const FMovieScenePossessable* Possessable = MovieScene->FindPossessable(BindingGuid))
+		{
+			// A component binding hangs under its actor's; the actions that
+			// take a binding name address the top-level ones only.
+			if (Possessable->GetParent().IsValid())
+			{
+				continue;
+			}
+		}
+		const FString BindingDisplayName = Binding.GetName();
+		AvailableNames.Add(BindingDisplayName);
+		if (BindingDisplayName == BindingName)
+		{
+			Matches.Add(BindingGuid);
+		}
+	}
+
+	if (Matches.Num() == 1)
+	{
+		return Matches[0];
+	}
+	if (Matches.Num() > 1)
+	{
+		OutError = FString::Printf(
+			TEXT("Binding name '%s' is ambiguous: %d top-level bindings share it; rename one in Sequencer or address it by actorLabel"),
+			*BindingName, Matches.Num());
+		return FGuid();
+	}
+
+	if (AvailableNames.Num() == 0)
+	{
+		OutError = FString::Printf(
+			TEXT("Binding not found: '%s'. The sequence '%s' has no top-level bindings"),
+			*BindingName, *Sequence->GetName());
+		return FGuid();
+	}
+
+	// A miss names what could have been addressed instead, capped so the error
+	// stays readable on a long sequence (task 10 asks for at most 20).
+	const int32 Shown = FMath::Min(AvailableNames.Num(), 20);
+	FString NameList;
+	for (int32 i = 0; i < Shown; ++i)
+	{
+		if (!NameList.IsEmpty())
+		{
+			NameList += TEXT(", ");
+		}
+		NameList += AvailableNames[i];
+	}
+	if (AvailableNames.Num() > Shown)
+	{
+		NameList += FString::Printf(TEXT(", ... %d more"), AvailableNames.Num() - Shown);
+	}
+	OutError = FString::Printf(
+		TEXT("Binding not found: '%s'. Available top-level bindings of '%s': %s"),
+		*BindingName, *Sequence->GetName(), *NameList);
+	return FGuid();
+}
+
+// ReadBindingTargetParams -- the actorLabel/bindingName pair every action that
+// addresses a binding reads (phase 2, task 10).
+bool FSequencerHandlers::ReadBindingTargetParams(
+	const TSharedPtr<FJsonObject>& Params,
+	bool bRequireOne,
+	FString& OutActorLabel,
+	FString& OutBindingName,
+	FString& OutError)
+{
+	OutError.Reset();
+	OutActorLabel = OptionalString(Params, TEXT("actorLabel"));
+	OutBindingName = OptionalString(Params, TEXT("bindingName"));
+
+	if (!OutActorLabel.IsEmpty() && !OutBindingName.IsEmpty())
+	{
+		OutError = FString::Printf(
+			TEXT("Give either 'actorLabel' or 'bindingName', not both (got actorLabel '%s' and bindingName '%s')"),
+			*OutActorLabel, *OutBindingName);
+		return false;
+	}
+	// Neither given is only an error where one is required. list_control_rig_controls
+	// passes bRequireOne=false and means "every rig of the sequence".
+	if (bRequireOne && OutActorLabel.IsEmpty() && OutBindingName.IsEmpty())
+	{
+		OutError = TEXT(
+			"Either 'actorLabel' (an actor in the level) or 'bindingName' (a binding name from "
+			"dump_sequence, for a binding that has no actor in the level) is required");
+		return false;
+	}
+	return true;
+}
+
 // add_sequence_binding -- bind an actor (and optionally one of its
 // components) into a sequence as a possessable. Idempotent: the same call
 // twice answers existed=true with the same guid.

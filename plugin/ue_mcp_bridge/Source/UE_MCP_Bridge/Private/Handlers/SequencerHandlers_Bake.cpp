@@ -42,13 +42,23 @@
 // bake_sequence_to_anim -- export a sequence binding's evaluation into an
 // AnimSequence over the sequence's playback range and report the frame count
 // read back from the recorded asset.
-// Params: sequencePath, actorLabel, animPath, recordInWorldSpace? (default false).
+// Params: sequencePath, actorLabel | bindingName (exactly one), animPath,
+// recordInWorldSpace? (default false).
 TSharedPtr<FJsonValue> FSequencerHandlers::BakeSequenceToAnim(const TSharedPtr<FJsonObject>& Params)
 {
 	FString SequencePath;
 	if (auto Err = RequireString(Params, TEXT("sequencePath"), SequencePath)) return Err;
+	// Exactly one of the two: bindingName reaches a binding that has no actor
+	// in the level (a spawnable, or a 5.5 custom binding), which actorLabel
+	// cannot - ResolveBinding looks the actor up in the level first.
 	FString ActorLabel;
-	if (auto Err = RequireString(Params, TEXT("actorLabel"), ActorLabel)) return Err;
+	FString BindingName;
+	FString TargetError;
+	if (!ReadBindingTargetParams(Params, /*bRequireOne*/ true, ActorLabel, BindingName, TargetError))
+	{
+		return MCPError(TargetError);
+	}
+	const bool bByLabel = !ActorLabel.IsEmpty();
 	FString AnimPath;
 	if (auto Err = RequireString(Params, TEXT("animPath"), AnimPath)) return Err;
 	const bool bRecordInWorldSpace = OptionalBool(Params, TEXT("recordInWorldSpace"), false);
@@ -65,14 +75,21 @@ TSharedPtr<FJsonValue> FSequencerHandlers::BakeSequenceToAnim(const TSharedPtr<F
 		return MCPError(FString::Printf(TEXT("LevelSequence not found: %s"), *SequencePath));
 	}
 
-	// The actor's existing binding: the export records what the binding
-	// possesses, so a missing binding is an error, not something to create.
+	// The existing binding: the export records what the binding possesses, so
+	// a missing binding is an error, not something to create. Nothing past
+	// here needs the actor itself - the export spawns the binding's object
+	// through its own ULevelSequencePlayer (SequencerTools.cpp:352) - so a
+	// spawnable binding bakes the same way an actor binding does.
 	FString Err;
-	const FGuid BindingGuid = ResolveBinding(Sequence, ActorLabel, FString(), /*bCreate*/ false, Err);
+	const FGuid BindingGuid = bByLabel
+		? ResolveBinding(Sequence, ActorLabel, FString(), /*bCreate*/ false, Err)
+		: ResolveBindingByName(Sequence, BindingName, Err);
 	if (!BindingGuid.IsValid())
 	{
 		return MCPError(Err);
 	}
+	const FString TargetKind = bByLabel ? TEXT("actor") : TEXT("binding");
+	const FString TargetName = bByLabel ? ActorLabel : BindingName;
 
 	// The target asset: an existing AnimSequence is overwritten by the
 	// recording; a missing one is created here. Any other asset class at the
@@ -136,8 +153,8 @@ TSharedPtr<FJsonValue> FSequencerHandlers::BakeSequenceToAnim(const TSharedPtr<F
 	if (!bExported)
 	{
 		return MCPError(FString::Printf(
-			TEXT("The export failed for actor '%s' in '%s'; the binding must carry a skeletal mesh component"),
-			*ActorLabel, *SequencePath));
+			TEXT("The export failed for %s '%s' in '%s'; the binding must carry a skeletal mesh component"),
+			*TargetKind, *TargetName, *SequencePath));
 	}
 
 	// The frame count is read back from the recorded asset, not computed from
@@ -157,7 +174,16 @@ TSharedPtr<FJsonValue> FSequencerHandlers::BakeSequenceToAnim(const TSharedPtr<F
 		MCPSetExisted(Result);
 	}
 	Result->SetStringField(TEXT("sequencePath"), SequencePath);
-	Result->SetStringField(TEXT("actorLabel"), ActorLabel);
+	// Echo whichever of the two addressed the binding, not both: the caller
+	// gets back what it asked for.
+	if (bByLabel)
+	{
+		Result->SetStringField(TEXT("actorLabel"), ActorLabel);
+	}
+	else
+	{
+		Result->SetStringField(TEXT("bindingName"), BindingName);
+	}
 	Result->SetStringField(TEXT("animPath"), Anim->GetPathName());
 	Result->SetNumberField(TEXT("numFrames"), NumFrames);
 	return MCPResult(Result);

@@ -509,9 +509,11 @@ namespace
 	}
 }
 
-UControlRig* FSequencerHandlers::FindSequenceControlRig(
+UControlRig* FSequencerHandlers::FindSequenceControlRigForBinding(
 	ULevelSequence* Sequence,
-	const FString& ActorLabel,
+	const FGuid& BindingGuid,
+	const FString& TargetKind,
+	const FString& TargetName,
 	FString& OutError)
 {
 	OutError.Reset();
@@ -522,11 +524,13 @@ UControlRig* FSequencerHandlers::FindSequenceControlRig(
 	}
 
 	// The engine's own view of the sequence's rigs, same source the Control
-	// Rig editor uses (ControlRigSequencerEditorLibrary.cpp:1183-1204).
+	// Rig editor uses (ControlRigSequencerEditorLibrary.cpp:70-102). It walks
+	// every binding of the MovieScene, so a rig on a spawnable or a custom
+	// binding is in the list; only the guid match below needs the target.
 	const TArray<FControlRigSequencerBindingProxy> Proxies =
 		UControlRigSequencerEditorLibrary::GetControlRigs(Sequence);
 
-	if (ActorLabel.IsEmpty())
+	if (!BindingGuid.IsValid())
 	{
 		for (const FControlRigSequencerBindingProxy& Proxy : Proxies)
 		{
@@ -539,15 +543,6 @@ UControlRig* FSequencerHandlers::FindSequenceControlRig(
 		return nullptr;
 	}
 
-	// The actor's binding; a miss is an error (bCreate=false), the same match
-	// the other sequencer actions use.
-	FString ResolveError;
-	const FGuid BindingGuid = ResolveBinding(Sequence, ActorLabel, FString(), /*bCreate*/ false, ResolveError);
-	if (!BindingGuid.IsValid())
-	{
-		OutError = ResolveError;
-		return nullptr;
-	}
 	for (const FControlRigSequencerBindingProxy& Proxy : Proxies)
 	{
 		if (Proxy.ControlRig && Proxy.Proxy.BindingID == BindingGuid)
@@ -556,7 +551,8 @@ UControlRig* FSequencerHandlers::FindSequenceControlRig(
 		}
 	}
 	OutError = FString::Printf(
-		TEXT("Actor '%s' has no Control Rig track in this sequence"), *ActorLabel);
+		TEXT("%s '%s' has no Control Rig track in this sequence"),
+		*TargetKind, *TargetName);
 	return nullptr;
 }
 
@@ -703,7 +699,8 @@ TSharedPtr<FJsonValue> FSequencerHandlers::AddControlRigTrack(const TSharedPtr<F
 }
 
 // list_control_rig_controls -- the controls of the sequence's Control Rigs.
-// Params: sequencePath, actorLabel?, nameFilter?, maxResults? = 100, offset?.
+// Params: sequencePath, actorLabel? | bindingName?, nameFilter?,
+// maxResults? = 100, offset?.
 TSharedPtr<FJsonValue> FSequencerHandlers::ListControlRigControls(const TSharedPtr<FJsonObject>& Params)
 {
 	FString SequencePath;
@@ -713,19 +710,39 @@ TSharedPtr<FJsonValue> FSequencerHandlers::ListControlRigControls(const TSharedP
 	{
 		return MCPError(FString::Printf(TEXT("LevelSequence not found: %s"), *SequencePath));
 	}
-	const FString ActorLabel = OptionalString(Params, TEXT("actorLabel"));
+	// Neither is required here - with no target every rig of the sequence is
+	// listed - but both together is refused.
+	FString ActorLabel;
+	FString BindingName;
+	FString TargetError;
+	if (!ReadBindingTargetParams(Params, /*bRequireOne*/ false, ActorLabel, BindingName, TargetError))
+	{
+		return MCPError(TargetError);
+	}
 	const FString NameFilter = OptionalString(Params, TEXT("nameFilter"));
 	const int32 Offset = FMath::Max(0, OptionalInt(Params, TEXT("offset"), 0));
 	const int32 MaxResults = FMath::Clamp(OptionalInt(Params, TEXT("maxResults"), 100), 1, 5000);
 
-	// The rigs behind the sequence (GetControlRigs), narrowed to the actor's
-	// rig when actorLabel is given - a miss there is an error, not an empty
-	// list (the actor exists but has no Control Rig track).
+	// The rigs behind the sequence (GetControlRigs), narrowed to one binding's
+	// rig when a target is given - a miss there is an error, not an empty list
+	// (the binding exists but has no Control Rig track).
 	TArray<UControlRig*> Rigs;
-	if (!ActorLabel.IsEmpty())
+	if (!ActorLabel.IsEmpty() || !BindingName.IsEmpty())
 	{
+		const bool bByLabel = !ActorLabel.IsEmpty();
 		FString FindError;
-		UControlRig* Rig = FindSequenceControlRig(Sequence, ActorLabel, FindError);
+		const FGuid BindingGuid = bByLabel
+			? ResolveBinding(Sequence, ActorLabel, FString(), /*bCreate*/ false, FindError)
+			: ResolveBindingByName(Sequence, BindingName, FindError);
+		if (!BindingGuid.IsValid())
+		{
+			return MCPError(FindError);
+		}
+		UControlRig* Rig = FindSequenceControlRigForBinding(
+			Sequence, BindingGuid,
+			bByLabel ? TEXT("Actor") : TEXT("Binding"),
+			bByLabel ? ActorLabel : BindingName,
+			FindError);
 		if (!Rig)
 		{
 			return MCPError(FindError);
@@ -814,9 +831,9 @@ TSharedPtr<FJsonValue> FSequencerHandlers::ListControlRigControls(const TSharedP
 // Sequencer editor or the engine's SetLocalControlRig*/GetLocalControlRig*
 // library, which only turn into keys while the sequence is open. The control
 // is keyed in its local space; there is no world-space option.
-// Params: sequencePath, actorLabel, controlName, keys ([{frame, value}]);
-// frame is a display-rate frame number, converted to the section's tick
-// resolution for the write and back for the response.
+// Params: sequencePath, actorLabel | bindingName (exactly one), controlName,
+// keys ([{frame, value}]); frame is a display-rate frame number, converted to
+// the section's tick resolution for the write and back for the response.
 TSharedPtr<FJsonValue> FSequencerHandlers::SetControlRigKeys(const TSharedPtr<FJsonObject>& Params)
 {
 	FString SequencePath;
@@ -831,8 +848,16 @@ TSharedPtr<FJsonValue> FSequencerHandlers::SetControlRigKeys(const TSharedPtr<FJ
 	{
 		return MCPError(TEXT("LevelSequence has no MovieScene"));
 	}
+	// Exactly one of the two: an actor in the level or a binding name, which
+	// is the only way to reach a binding that has no actor in the level.
 	FString ActorLabel;
-	if (auto Err = RequireString(Params, TEXT("actorLabel"), ActorLabel)) return Err;
+	FString BindingName;
+	FString TargetError;
+	if (!ReadBindingTargetParams(Params, /*bRequireOne*/ true, ActorLabel, BindingName, TargetError))
+	{
+		return MCPError(TargetError);
+	}
+	const bool bByLabel = !ActorLabel.IsEmpty();
 	FString ControlName;
 	if (auto Err = RequireString(Params, TEXT("controlName"), ControlName)) return Err;
 
@@ -842,10 +867,21 @@ TSharedPtr<FJsonValue> FSequencerHandlers::SetControlRigKeys(const TSharedPtr<FJ
 		return MCPError(TEXT("Missing or empty 'keys' array"));
 	}
 
-	// The rig behind the actor's binding, resolved the way the other Control
-	// Rig actions resolve it.
+	// The binding, then the rig on it - resolved the way the other Control Rig
+	// actions resolve it.
 	FString FindError;
-	UControlRig* Rig = FindSequenceControlRig(Sequence, ActorLabel, FindError);
+	const FGuid BindingGuid = bByLabel
+		? ResolveBinding(Sequence, ActorLabel, FString(), /*bCreate*/ false, FindError)
+		: ResolveBindingByName(Sequence, BindingName, FindError);
+	if (!BindingGuid.IsValid())
+	{
+		return MCPError(FindError);
+	}
+	UControlRig* Rig = FindSequenceControlRigForBinding(
+		Sequence, BindingGuid,
+		bByLabel ? TEXT("Actor") : TEXT("Binding"),
+		bByLabel ? ActorLabel : BindingName,
+		FindError);
 	if (!Rig)
 	{
 		return MCPError(FindError);
@@ -878,14 +914,8 @@ TSharedPtr<FJsonValue> FSequencerHandlers::SetControlRigKeys(const TSharedPtr<FJ
 			*ControlName));
 	}
 
-	// The section the keys go into: the actor's binding's Control Rig track
-	// whose rig is the one just validated.
-	FString ResolveError;
-	const FGuid BindingGuid = ResolveBinding(Sequence, ActorLabel, FString(), /*bCreate*/ false, ResolveError);
-	if (!BindingGuid.IsValid())
-	{
-		return MCPError(ResolveError);
-	}
+	// The section the keys go into: the binding's Control Rig track whose rig
+	// is the one just validated.
 	FString SectionError;
 	UMovieSceneControlRigParameterSection* Section =
 		FindControlRigSection(Sequence, Rig, BindingGuid, SectionError);

@@ -26,14 +26,44 @@ public:
 		bool bCreate,
 		FString& OutError);
 
-	/** The Control Rig of an actor's binding in the sequence, resolved the way
-	 *  the Control Rig editor resolves them (GetControlRigs). An empty
-	 *  ActorLabel returns the sequence's first rig; a miss is an error in
-	 *  OutError and a nullptr result. Shared with the bake actions (phase 2,
-	 *  task 3+ of the Monolith port plan). */
-	static UControlRig* FindSequenceControlRig(
+	/** Resolve a sequence binding by its display name - the name Sequencer
+	 *  shows in the binding column and dump_sequence reports - so a binding
+	 *  with no actor in the level is addressable: an old-style spawnable and
+	 *  a 5.5 custom binding (MovieSceneSpawnableActorBinding) both carry one.
+	 *  Only top-level bindings are searched, never a child component binding.
+	 *  There is no fallback between the two ways of naming a binding:
+	 *  actorLabel is never matched here and bindingName never among actors.
+	 *  A miss lists up to 20 available binding names, several bindings sharing
+	 *  the name answer as ambiguous with their count (phase 2, task 10). */
+	static FGuid ResolveBindingByName(
 		ULevelSequence* Sequence,
-		const FString& ActorLabel,
+		const FString& BindingName,
+		FString& OutError);
+
+	/** Read the actorLabel/bindingName pair of a request and check the
+	 *  combination. bRequireOne: exactly one of the two has to be given, which
+	 *  is what the write actions want; otherwise at most one, which is what
+	 *  list_control_rig_controls wants. Both strings come back empty when
+	 *  absent. A bad combination is false with OutError set. */
+	static bool ReadBindingTargetParams(
+		const TSharedPtr<FJsonObject>& Params,
+		bool bRequireOne,
+		FString& OutActorLabel,
+		FString& OutBindingName,
+		FString& OutError);
+
+	/** The Control Rig of one sequence binding, addressed by guid instead of
+	 *  by an actor in the level (the way the Control Rig editor resolves
+	 *  them, GetControlRigs). An invalid BindingGuid returns the sequence's
+	 *  first rig. TargetKind and TargetName only name the target in the
+	 *  error text ('Actor' / 'Binding' and the label or binding name); a
+	 *  binding without a Control Rig track is an error in OutError and a
+	 *  nullptr result. */
+	static UControlRig* FindSequenceControlRigForBinding(
+		ULevelSequence* Sequence,
+		const FGuid& BindingGuid,
+		const FString& TargetKind,
+		const FString& TargetName,
 		FString& OutError);
 
 private:
