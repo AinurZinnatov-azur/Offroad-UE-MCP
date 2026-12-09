@@ -12,6 +12,7 @@ class UActorComponent;
 class UEdGraph;
 class UEdGraphNode;
 class UEdGraphPin;
+class USCS_Node;
 struct FEdGraphPinType;
 
 // Resolve the named component template on a blueprint, honouring inheritance.
@@ -50,3 +51,12 @@ FString PinTypeToString(const FEdGraphPinType& PinType);
 // sees the post-write state without a second read call. Defined in
 // BlueprintHandlers_Pins.cpp.
 TArray<TSharedPtr<FJsonValue>> BPNodePinArray(const UEdGraphNode* Node);
+
+// Find a component on the blueprint's own SimpleConstructionScript by its
+// variable name ("Mesh"; template object names carry a _GEN_VARIABLE suffix,
+// so a bare template-name match is accepted too, same rule remove_component
+// applies). On a miss returns nullptr and fills OutAvailable with the own
+// component names for the error message. Defined in
+// BlueprintHandlers_Components.cpp; the rename/duplicate/swap actions share
+// it.
+USCS_Node* FindSCSNodeByName(UBlueprint* Blueprint, const FString& ComponentName, TArray<FString>& OutAvailable);

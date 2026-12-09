@@ -171,6 +171,12 @@ void FBlueprintHandlers::RegisterHandlers(FMCPHandlerRegistry& Registry)
 	// adapted from Monolith.
 	Registry.RegisterHandler(TEXT("set_variable_type"), &SetVariableType);
 	Registry.RegisterHandler(TEXT("add_event_for_delegate"), &AddEventForDelegate);
+
+	// Component-structure edits, adapted from Monolith: rename / duplicate /
+	// swap the class of an SCS component.
+	Registry.RegisterHandler(TEXT("rename_component"), &RenameComponent);
+	Registry.RegisterHandler(TEXT("duplicate_component"), &DuplicateComponent);
+	Registry.RegisterHandler(TEXT("swap_component_class"), &SwapComponentClass);
 }
 
 // ---------------------------------------------------------------------------

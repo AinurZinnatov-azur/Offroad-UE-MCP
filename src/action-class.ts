@@ -77,6 +77,7 @@ const MUTATE_VERBS: ReadonlySet<string> = new Set<string>([
   "initialize", "step", "go", "submit", "remap", "login", "logout", "sync",
   "toggle", "reactivate", "reorder", "wrap", "sculpt", "paint", "snap", "aim",
   "undo", "redo", "purge", "begin", "end", "lock", "unlock", "drop", "retarget",
+  "swap",
   "install", "uninstall", "restore", "revert", "activate", "deactivate",
   "trigger", "emit", "send", "post", "publish", "upload", "convert", "promote",
   "mark", "dirty", "refresh", "trim", "crop", "resize", "rotate", "translate",

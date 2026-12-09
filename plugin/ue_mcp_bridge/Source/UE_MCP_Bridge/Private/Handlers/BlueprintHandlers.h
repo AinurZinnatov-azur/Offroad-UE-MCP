@@ -132,4 +132,12 @@ private:
 	// delegate's signature to a delegate pin (Monolith add_event_for_delegate).
 	static TSharedPtr<FJsonValue> SetVariableType(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> AddEventForDelegate(const TSharedPtr<FJsonObject>& Params);
+
+	// Component-structure edits on the SCS (Monolith rename_component /
+	// duplicate_component / swap_component_class): rename a component's
+	// member variable, copy one with its template values and parent, and
+	// move one to a new class carrying the property values the classes share.
+	static TSharedPtr<FJsonValue> RenameComponent(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> DuplicateComponent(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> SwapComponentClass(const TSharedPtr<FJsonObject>& Params);
 };
