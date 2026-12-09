@@ -3,7 +3,7 @@ import { categoryTool, bp, type ToolDef } from "../types.js";
 
 export const animationTool: ToolDef = categoryTool(
   "animation",
-  "Read and edit animation data: AnimSequence info, notifies, curves and their keys, bone tracks, skeleton info and sockets; edit notifies, curves, curve keys and bone track keys, and copy a bone pose between sequences.",
+  "Read and edit animation data: AnimSequence info, notifies, curves and their keys, bone tracks, skeleton info and sockets; edit notifies, curves, curve keys and bone track keys, copy a bone pose between sequences, and read and edit Control Rig hierarchy and RigVM graphs.",
   {
     get_sequence_info:   bp("AnimSequence metadata: skeleton, duration, frame/key counts, sample rate, root motion, additive type, interpolation, looping. Params: assetPath", "get_anim_sequence_info"),
     get_sequence_notifies: bp("Notify events of an animation asset: name, time, duration, class, track. Params: assetPath, maxResults? = 30, offset?", "get_sequence_notifies"),
@@ -20,6 +20,14 @@ export const animationTool: ToolDef = categoryTool(
     remove_curve: bp("Remove a curve from an AnimSequence. Returns the re-read curve list. Params: assetPath, curveName, curveType? = 'Float' ('Float' or 'Transform')", "remove_curve"),
     set_bone_track_keys: bp("Replace the keys of one bone track. The engine stores them on consecutive frames 0..N-1, so the arrays carry one entry per frame and must hold the same non-zero count. Returns the re-read keys over the written window. Params: assetPath, boneName, positions ([[x,y,z],...]), rotations ([[x,y,z,w],...] quaternion), scales ([[x,y,z],...])", "set_bone_track_keys"),
     copy_bone_pose_between_sequences: bp("Read the evaluated pose of bones from a source AnimSequence at sourceTime and write it to a destination AnimSequence as keys; the source is left untouched. A bone name missing from either skeleton is skipped with a reason. Returns copiedBones, skippedBones, keysWrittenPerBone and the copied dest tracks. Params: sourcePath, destPath, boneNames, sourceTime? = 0 (seconds), applyToAllDestFrames? = true (write every dest frame, or just frame 0 when false)", "copy_bone_pose_between_sequences"),
+    get_control_rig_info: bp("Control Rig hierarchy: element name, type, first parent and, for controls, the control type and animatable flag; plus per-type counts. Params: assetPath, elementType? ('bone'/'control'/'null'/'curve'/'all'), maxResults? = 50, offset?", "get_control_rig_info"),
+    get_control_rig_variables: bp("Animatable controls of a Control Rig (name, controlType, animationType, displayName, parent) and its blueprint member variables. Params: assetPath, maxResults? = 50, offset?", "get_control_rig_variables"),
+    get_control_rig_graph: bp("RigVM graph of a Control Rig: the node list {name, type, pinCount}, or the pins of one node {name, direction, cppType, default, linkedTo} when nodeName is given. Params: assetPath, graphName?, nodeName?, maxResults? = 50, offset?", "get_control_rig_graph"),
+    add_control_rig_node: bp("Add a rig unit node to a Control Rig graph from a struct path, e.g. /Script/ControlRig.RigUnit_SetTransform. Returns the new node with its position and pins. Params: assetPath, structPath, nodeName?, positionX? = 0, positionY? = 0, methodName? = 'Execute', pinDefaults? ({pinName: value}), graphName?", "add_control_rig_node"),
+    remove_control_rig_node: bp("Remove a node and its links from a Control Rig graph. Returns removedLinkCount, nodeCount, linkCount and nodeExists. Params: assetPath, nodeName, graphName?", "remove_control_rig_node"),
+    set_control_rig_pin_default: bp("Set the default value of an existing pin, in UE text import format (1.5, true, (X=1,Y=2,Z=3), (Type=Bone,Name=\"root\")). Returns oldValue, newValue and the re-read pin. Params: assetPath, pinPath (NodeName.PinName), value, graphName?, resizeArrays? = true", "set_control_rig_pin_default"),
+    connect_control_rig_pins: bp("Link two pins of a Control Rig graph by dot-notation paths, sourcePin being the output side. Returns the re-read link state. Params: assetPath, sourcePin, targetPin", "connect_control_rig_pins"),
+    break_control_rig_link: bp("Break one link (sourcePin + targetPin) or every link of one pin (pin). Returns brokenLinks and the re-read linkCount. Params: assetPath, sourcePin?, targetPin?, pin?, graphName?", "break_control_rig_link"),
   },
   undefined,
   {
@@ -48,5 +56,19 @@ export const animationTool: ToolDef = categoryTool(
     boneNames: z.array(z.string()).optional().describe("copy_bone_pose_between_sequences: bones to copy"),
     sourceTime: z.number().optional().describe("copy_bone_pose_between_sequences: evaluation time in seconds on the source (default 0)"),
     applyToAllDestFrames: z.boolean().optional().describe("copy_bone_pose_between_sequences: write the pose to every dest frame (default true) or just frame 0"),
+    elementType: z.enum(["bone", "control", "null", "curve", "all"]).optional().describe("get_control_rig_info: restrict the hierarchy elements to one type"),
+    graphName: z.string().optional().describe("Control Rig action: the RigVM graph to work in (default the root graph)"),
+    nodeName: z.string().optional().describe("get_control_rig_graph: the node whose pins to list; add/remove_control_rig_node: the node name"),
+    structPath: z.string().optional().describe("add_control_rig_node: script struct object path, e.g. /Script/ControlRig.RigUnit_SetTransform"),
+    positionX: z.number().optional().describe("add_control_rig_node: node X position in the graph (default 0)"),
+    positionY: z.number().optional().describe("add_control_rig_node: node Y position in the graph (default 0)"),
+    methodName: z.string().optional().describe("add_control_rig_node: the Execute method the node runs (default 'Execute')"),
+    pinDefaults: z.record(z.unknown()).optional().describe("add_control_rig_node: {pinName: value} defaults applied to the new node (string, number or boolean)"),
+    pinPath: z.string().optional().describe("set_control_rig_pin_default: pin path, NodeName.PinName (sub-pin: NodeName.PinName.X)"),
+    value: z.union([z.string(), z.number(), z.boolean()]).optional().describe("set_control_rig_pin_default: new default value, in UE text import format"),
+    resizeArrays: z.boolean().optional().describe("set_control_rig_pin_default: let an array pin resize to the value (default true)"),
+    sourcePin: z.string().optional().describe("connect_control_rig_pins/break_control_rig_link: the output side pin path, NodeName.PinName"),
+    targetPin: z.string().optional().describe("connect_control_rig_pins/break_control_rig_link: the input side pin path, NodeName.PinName"),
+    pin: z.string().optional().describe("break_control_rig_link: break every link of this pin instead of one specific link"),
   },
 );

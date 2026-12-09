@@ -25,6 +25,8 @@ public class UE_MCP_Bridge : ModuleRules
 	// Private/Tests/AnimationReadTests.cpp: same reason.
 	// Private/Handlers/AnimationHandlers_Write.cpp and
 	// Private/Tests/AnimationWriteTests.cpp: same reason.
+	// Private/Handlers/AnimationHandlers_ControlRig.cpp and
+	// Private/Tests/ControlRigGraphTests.cpp: same reason.
 	public UE_MCP_Bridge(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = ModuleRules.PCHUsageMode.UseExplicitOrSharedPCHs;

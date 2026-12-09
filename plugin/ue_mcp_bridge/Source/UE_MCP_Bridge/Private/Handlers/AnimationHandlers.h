@@ -14,7 +14,9 @@
  *  Global Constraints pagination added to the unbounded lists; every write
  *  carries the affected state re-read after the write.
  *  Reads defined in AnimationHandlers_Read.cpp, writes in
- *  AnimationHandlers_Write.cpp; both register through RegisterHandlers. */
+ *  AnimationHandlers_Write.cpp, the Control Rig graph and hierarchy of task 8
+ *  in AnimationHandlers_ControlRig.cpp; all register through
+ *  RegisterHandlers. */
 class FAnimationHandlers
 {
 public:
@@ -40,4 +42,15 @@ private:
 	static TSharedPtr<FJsonValue> HandleRemoveCurve(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> HandleSetBoneTrackKeys(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> HandleCopyBonePoseBetweenSequences(const TSharedPtr<FJsonObject>& Params);
+
+	// Control Rig graph and hierarchy implementations (task 8), in
+	// AnimationHandlers_ControlRig.cpp
+	static TSharedPtr<FJsonValue> HandleGetControlRigInfo(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> HandleGetControlRigVariables(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> HandleGetControlRigGraph(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> HandleAddControlRigNode(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> HandleRemoveControlRigNode(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> HandleSetControlRigPinDefault(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> HandleConnectControlRigPins(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> HandleBreakControlRigLink(const TSharedPtr<FJsonObject>& Params);
 };
