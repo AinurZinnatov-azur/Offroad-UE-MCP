@@ -224,10 +224,10 @@ namespace
 		}
 	}
 
-	// The CameraCut sections of the sequence as {start, end, camera}: master
-	// tracks and binding tracks alike, the camera named by its binding. Shots
-	// are not paginated - a cut hidden behind a binding page would silently
-	// change the shot list.
+	// The CameraCut sections of the sequence as {start, end, camera}: the
+	// sequence's own camera cut track, its master tracks and its binding tracks
+	// alike, the camera named by its binding. Shots are not paginated - a cut
+	// hidden behind a binding page would silently change the shot list.
 	void DumpShots(
 		UMovieScene* MovieScene,
 		const FFrameRate& TickRate,
@@ -248,14 +248,18 @@ namespace
 					continue;
 				}
 				const FGuid CameraGuid = CameraSection->GetCameraBindingID().GetGuid();
+				// The camera's binding display name, read the way
+				// FSequencerHandlers::ResolveBindingByName reads it: every
+				// binding kind carries its name on the FMovieSceneBinding -
+				// AddPossessable (MovieScene.cpp:363) and AddSpawnable
+				// (MovieScene.cpp:275) both insert one, and a 5.5 custom
+				// binding is created as a possessable (SequencerUtilities.cpp:
+				// 2700) - so a spawnable camera binding names itself here too,
+				// which the possessable/spawnable pair below did not cover.
 				FString CameraName;
-				if (const FMovieScenePossessable* Possessable = MovieScene->FindPossessable(CameraGuid))
+				if (const FMovieSceneBinding* CameraBinding = MovieScene->FindBinding(CameraGuid))
 				{
-					CameraName = Possessable->GetName();
-				}
-				else if (const FMovieSceneSpawnable* Spawnable = MovieScene->FindSpawnable(CameraGuid))
-				{
-					CameraName = Spawnable->GetName();
+					CameraName = CameraBinding->GetName();
 				}
 				const TRange<FFrameNumber> Range = Section->GetRange();
 				TSharedRef<FJsonObject> Shot = MakeShared<FJsonObject>();
@@ -269,6 +273,13 @@ namespace
 				OutShots.Add(MakeShared<FJsonValueObject>(Shot));
 			}
 		};
+
+		// The sequence's own camera cut track. It is a separate field, not an
+		// entry of Tracks (UMovieScene::AddCameraCutTrack allocates it on its
+		// own, MovieScene.cpp:1278-1286, and GetTracks returns Tracks only,
+		// MovieScene.h:687), so walking Tracks alone misses every cut a
+		// sequence authored without an open Sequencer has.
+		AddCameraCutTrack(MovieScene->GetCameraCutTrack());
 
 		for (UMovieSceneTrack* Track : MovieScene->GetTracks())
 		{

@@ -8,8 +8,11 @@
 // seconds, the test writes the 40 per-frame keys itself through the
 // MovieScene API, converting display-rate frames to tick frames (the rates
 // come from the sequence, never hardcoded), and the dump must convert them
-// back. Helper names here are unique across the test suite: the module
-// builds as a unity build and anonymous namespaces merge.
+// back. The last round adds a camera cut through UMovieScene::AddCameraCutTrack,
+// the sequence's own camera cut track, which is a separate field from Tracks
+// and was missing from the shot list. Helper names here are unique across the
+// test suite: the module builds as a unity build and anonymous namespaces
+// merge.
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -24,6 +27,8 @@
 #include "Channels/MovieSceneChannelProxy.h"
 #include "Channels/MovieSceneDoubleChannel.h"
 #include "Tracks/MovieScene3DTransformTrack.h"
+#include "Tracks/MovieSceneCameraCutTrack.h"
+#include "Sections/MovieSceneCameraCutSection.h"
 #include "Serialization/JsonSerializer.h"
 
 namespace
@@ -399,6 +404,69 @@ bool FSequencerDumpTest::RunTest(const FString& Parameters)
 		double NextOffset = 0;
 		TestTrue(TEXT("page reports nextOffset"), Page->TryGetNumberField(TEXT("nextOffset"), NextOffset));
 		TestEqual(TEXT("nextOffset is 1"), static_cast<int32>(NextOffset), 1);
+	}
+
+	// Round 5: a camera cut. The track is created the way the editor creates
+	// one, UMovieScene::AddCameraCutTrack plus a section bound to a camera
+	// binding, and it lives in the sequence's own CameraCutTrack field rather
+	// than in Tracks (MovieScene.cpp:1278-1286), so a dump that only walks
+	// Tracks and the binding tracks answers an empty shot list. The camera is
+	// the second cube's binding, which keeps the binding count at two.
+	{
+		FString CameraResolveError;
+		const FGuid CameraGuid = FSequencerHandlers::ResolveBinding(
+			Sequence, TEXT("UEMCP_DumpCube2"), FString(), /*bCreate*/ false, CameraResolveError);
+		TestTrue(TEXT("camera binding resolves"), CameraGuid.IsValid());
+
+		UMovieSceneTrack* CameraCutTrack = MovieScene->AddCameraCutTrack(UMovieSceneCameraCutTrack::StaticClass());
+		TestNotNull(TEXT("camera cut track added to the sequence"), CameraCutTrack);
+		if (CameraCutTrack && CameraGuid.IsValid())
+		{
+			UMovieSceneCameraCutSection* CutSection =
+				Cast<UMovieSceneCameraCutSection>(CameraCutTrack->CreateNewSection());
+			TestNotNull(TEXT("camera cut section created"), CutSection);
+			if (CutSection)
+			{
+				CutSection->SetCameraGuid(CameraGuid);
+				CameraCutTrack->AddSection(*CutSection);
+				CutSection->SetRange(TRange<FFrameNumber>(
+					DumpTestDisplayToTick(MovieScene, 5), DumpTestDisplayToTick(MovieScene, 20)));
+			}
+
+			const TSharedPtr<FJsonObject> WithCut = RunDumpHandler(
+				Registry, TEXT("dump_sequence"), MakeDumpRequest(Sequence->GetPathName()));
+			TestTrue(TEXT("dump with a camera cut returns an object"), WithCut.IsValid());
+			const TArray<TSharedPtr<FJsonValue>>* Shots = nullptr;
+			if (WithCut.IsValid())
+			{
+				bool bSuccess = false;
+				WithCut->TryGetBoolField(TEXT("success"), bSuccess);
+				TestTrue(TEXT("dump with a camera cut succeeds"), bSuccess);
+				TestTrue(TEXT("dump reports shots"), WithCut->TryGetArrayField(TEXT("shots"), Shots));
+			}
+			if (Shots && Shots->Num() == 1)
+			{
+				const TSharedPtr<FJsonObject>* Shot = nullptr;
+				if ((*Shots)[0]->TryGetObject(Shot) && Shot->IsValid())
+				{
+					double Start = -1.0;
+					double End = -1.0;
+					FString Camera;
+					(*Shot)->TryGetNumberField(TEXT("start"), Start);
+					(*Shot)->TryGetNumberField(TEXT("end"), End);
+					(*Shot)->TryGetStringField(TEXT("camera"), Camera);
+					TestEqual(TEXT("the shot starts at display frame 5"), static_cast<int32>(Start), 5);
+					TestEqual(TEXT("the shot ends at display frame 20"), static_cast<int32>(End), 20);
+					TestEqual(
+						TEXT("the shot names its camera binding"),
+						Camera, FString(TEXT("UEMCP_DumpCube2")));
+				}
+			}
+			else
+			{
+				AddWarning(TEXT("the dump did not report exactly one shot for the camera cut"));
+			}
+		}
 	}
 
 	UEMCPTest::CleanupTestObjects({ Sequence, Actor, SecondActor });
