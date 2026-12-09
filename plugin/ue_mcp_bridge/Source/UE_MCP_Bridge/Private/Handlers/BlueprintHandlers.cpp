@@ -152,6 +152,13 @@ void FBlueprintHandlers::RegisterHandlers(FMCPHandlerRegistry& Registry)
 	// reference audit, adapted from Monolith.
 	Registry.RegisterHandler(TEXT("search_blueprint_nodes"), &SearchBlueprintNodes);
 	Registry.RegisterHandler(TEXT("find_variable_references"), &FindVariableReferences);
+
+	// Phase 3 (plan 2026-12-09, task 5): pin-structure edits, adapted from
+	// Monolith.
+	Registry.RegisterHandler(TEXT("split_pin"), &SplitPin);
+	Registry.RegisterHandler(TEXT("recombine_pin"), &RecombinePin);
+	Registry.RegisterHandler(TEXT("add_pin"), &AddPin);
+	Registry.RegisterHandler(TEXT("remove_pin"), &RemovePin);
 }
 
 // ---------------------------------------------------------------------------

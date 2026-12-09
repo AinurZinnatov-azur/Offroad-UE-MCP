@@ -5,12 +5,14 @@
 // plugin - no downstream code is expected to include this.
 
 #include "CoreMinimal.h"
+#include "Dom/JsonValue.h"
 
 class UBlueprint;
 class UActorComponent;
 class UEdGraph;
 class UEdGraphNode;
 class UEdGraphPin;
+struct FEdGraphPinType;
 
 // Resolve the named component template on a blueprint, honouring inheritance.
 // See definition in BlueprintHandlers_Graph.cpp for the full contract (bForWrite
@@ -35,3 +37,16 @@ FString ClassifyGraphType(const UBlueprint* Blueprint, const UEdGraph* Graph);
 // node title and up to 20 available pin names. Defined in
 // BlueprintHandlers_Graph.cpp.
 UEdGraphPin* FindPinForEdit(UEdGraphNode* Node, const FString& PinName, FString& OutError);
+
+// Human-readable token for a pin type ("exec", "struct:Vector",
+// "array:int"). Monolith grammar. Deliberately a different format from
+// DiffHandlers.cpp's PinTypeToShortString, whose tokens exist to be diff-
+// stable, not readable. Defined in BlueprintHandlers_Pins.cpp; the pin
+// tasks reuse it for their rows and miss errors.
+FString PinTypeToString(const FEdGraphPinType& PinType);
+
+// The node's non-hidden pins as {name, direction, type, linked} rows - the
+// re-read the pin-structure actions return after every write, so the caller
+// sees the post-write state without a second read call. Defined in
+// BlueprintHandlers_Pins.cpp.
+TArray<TSharedPtr<FJsonValue>> BPNodePinArray(const UEdGraphNode* Node);

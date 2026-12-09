@@ -80,7 +80,7 @@ const MUTATE_VERBS: ReadonlySet<string> = new Set<string>([
   "install", "uninstall", "restore", "revert", "activate", "deactivate",
   "trigger", "emit", "send", "post", "publish", "upload", "convert", "promote",
   "mark", "dirty", "refresh", "trim", "crop", "resize", "rotate", "translate",
-  "transform", "split", "merge", "patch", "seek", "mute", "unmute",
+  "transform", "split", "recombine", "merge", "patch", "seek", "mute", "unmute",
   // Verbs that no native action name uses on its own. Every one of these names
   // a tool that edits a graph, moves a control, drives the UI, or writes a
   // file, and without them the classifier would leave it unresolved.
