@@ -84,6 +84,15 @@ void FAnimationHandlers::RegisterHandlers(FMCPHandlerRegistry& Registry)
 	Registry.RegisterHandler(TEXT("get_bone_track_keys"), &HandleGetBoneTrackKeys);
 	Registry.RegisterHandler(TEXT("get_skeleton_info"), &HandleGetSkeletonInfo);
 	Registry.RegisterHandler(TEXT("get_skeleton_sockets"), &HandleGetSkeletonSockets);
+	// The write actions (phase 2, task 7); the implementations live in
+	// AnimationHandlers_Write.cpp.
+	Registry.RegisterHandler(TEXT("add_notify"), &HandleAddNotify);
+	Registry.RegisterHandler(TEXT("remove_notify"), &HandleRemoveNotify);
+	Registry.RegisterHandler(TEXT("add_curve"), &HandleAddCurve);
+	Registry.RegisterHandler(TEXT("set_curve_keys"), &HandleSetCurveKeys);
+	Registry.RegisterHandler(TEXT("remove_curve"), &HandleRemoveCurve);
+	Registry.RegisterHandler(TEXT("set_bone_track_keys"), &HandleSetBoneTrackKeys);
+	Registry.RegisterHandler(TEXT("copy_bone_pose_between_sequences"), &HandleCopyBonePoseBetweenSequences);
 }
 
 // get_sequence_info (bridge: get_anim_sequence_info) -- AnimSequence

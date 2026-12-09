@@ -4,13 +4,17 @@
 #include "Dom/JsonValue.h"
 #include "Dom/JsonObject.h"
 
-/** Read handlers for the animation category (phase 2, task 6 of the Monolith
- *  port plan): AnimSequence metadata, notifies, curves and their keys, bone
- *  tracks, skeleton info and sockets. Bodies ported from Monolith's
+/** Read and write handlers for the animation category (phase 2 of the
+ *  Monolith port plan). Reads (task 6): AnimSequence metadata, notifies,
+ *  curves and their keys, bone tracks, skeleton info and sockets. Writes
+ *  (task 7): notifies, curves and their keys, bone track keys, and copying
+ *  a bone pose between two sequences. Bodies ported from Monolith's
  *  MonolithAnimationActions.cpp with the same Handle* names; the responses
  *  keep the Monolith field sets, camelCased to the bridge convention, with
- *  Global Constraints pagination added to the unbounded lists.
- *  Defined in AnimationHandlers_Read.cpp. */
+ *  Global Constraints pagination added to the unbounded lists; every write
+ *  carries the affected state re-read after the write.
+ *  Reads defined in AnimationHandlers_Read.cpp, writes in
+ *  AnimationHandlers_Write.cpp; both register through RegisterHandlers. */
 class FAnimationHandlers
 {
 public:
@@ -18,7 +22,7 @@ public:
 	static void RegisterHandlers(class FMCPHandlerRegistry& Registry);
 
 private:
-	// Handler implementations
+	// Read handler implementations
 	static TSharedPtr<FJsonValue> HandleGetSequenceInfo(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> HandleGetSequenceNotifies(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> HandleGetSequenceCurves(const TSharedPtr<FJsonObject>& Params);
@@ -27,4 +31,13 @@ private:
 	static TSharedPtr<FJsonValue> HandleGetBoneTrackKeys(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> HandleGetSkeletonInfo(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> HandleGetSkeletonSockets(const TSharedPtr<FJsonObject>& Params);
+
+	// Write handler implementations
+	static TSharedPtr<FJsonValue> HandleAddNotify(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> HandleRemoveNotify(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> HandleAddCurve(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> HandleSetCurveKeys(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> HandleRemoveCurve(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> HandleSetBoneTrackKeys(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> HandleCopyBonePoseBetweenSequences(const TSharedPtr<FJsonObject>& Params);
 };

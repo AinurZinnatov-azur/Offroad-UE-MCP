@@ -3,7 +3,7 @@ import { categoryTool, bp, type ToolDef } from "../types.js";
 
 export const animationTool: ToolDef = categoryTool(
   "animation",
-  "Read animation data: AnimSequence info, notifies, curves and their keys, bone tracks, skeleton info and sockets.",
+  "Read and edit animation data: AnimSequence info, notifies, curves and their keys, bone tracks, skeleton info and sockets; edit notifies, curves, curve keys and bone track keys, and copy a bone pose between sequences.",
   {
     get_sequence_info:   bp("AnimSequence metadata: skeleton, duration, frame/key counts, sample rate, root motion, additive type, interpolation, looping. Params: assetPath", "get_anim_sequence_info"),
     get_sequence_notifies: bp("Notify events of an animation asset: name, time, duration, class, track. Params: assetPath, maxResults? = 30, offset?", "get_sequence_notifies"),
@@ -13,6 +13,13 @@ export const animationTool: ToolDef = categoryTool(
     get_bone_track_keys: bp("Transforms of one bone track over an inclusive frame window (startFrame = 0, endFrame = -1 to the last key): parallel positions/rotations/scales arrays. Params: assetPath, boneName, startFrame?, endFrame?", "get_bone_track_keys"),
     get_skeleton_info:   bp("Reference skeleton bones (index, name, parent) and virtual bones. Params: assetPath, maxResults? = 50, offset?", "get_skeleton_info"),
     get_skeleton_sockets: bp("Sockets of a skeleton asset or skeletal mesh: name, bone, location, rotation, scale. Params: assetPath, maxResults? = 50, offset?", "get_skeleton_sockets"),
+    add_notify: bp("Add a point notify to an animation asset. The notify track is created when missing. Returns index, notifyClass, time, trackName and the re-read notifies. Params: assetPath, notifyClass ('AnimNotify_' prefix optional, e.g. AnimNotify_PlaySound), time (trigger time in seconds), trackName? = '1'", "add_notify"),
+    remove_notify: bp("Remove a notify from an animation asset by its index (from get_sequence_notifies). Returns removedName, remainingCount and the re-read notifies. Params: assetPath, notifyIndex", "remove_notify"),
+    add_curve: bp("Add a float or transform curve to an AnimSequence. Returns the re-read curve list. Params: assetPath, curveName, curveType? = 'Float' ('Float' or 'Transform')", "add_curve"),
+    set_curve_keys: bp("Replace the keys of a float curve; the curve must exist (add_curve first). Returns the re-read keys. Params: assetPath, curveName, keys ([{time, value, interp?}] with time in seconds and interp one of 'constant'/'linear'/'cubic', default 'cubic')", "set_curve_keys"),
+    remove_curve: bp("Remove a curve from an AnimSequence. Returns the re-read curve list. Params: assetPath, curveName, curveType? = 'Float' ('Float' or 'Transform')", "remove_curve"),
+    set_bone_track_keys: bp("Replace the keys of one bone track. The engine stores them on consecutive frames 0..N-1, so the arrays carry one entry per frame and must hold the same non-zero count. Returns the re-read keys over the written window. Params: assetPath, boneName, positions ([[x,y,z],...]), rotations ([[x,y,z,w],...] quaternion), scales ([[x,y,z],...])", "set_bone_track_keys"),
+    copy_bone_pose_between_sequences: bp("Read the evaluated pose of bones from a source AnimSequence at sourceTime and write it to a destination AnimSequence as keys; the source is left untouched. A bone name missing from either skeleton is skipped with a reason. Returns copiedBones, skippedBones, keysWrittenPerBone and the copied dest tracks. Params: sourcePath, destPath, boneNames, sourceTime? = 0 (seconds), applyToAllDestFrames? = true (write every dest frame, or just frame 0 when false)", "copy_bone_pose_between_sequences"),
   },
   undefined,
   {
@@ -23,5 +30,23 @@ export const animationTool: ToolDef = categoryTool(
     endFrame: z.number().optional().describe("Inclusive window end frame (get_bone_track_keys: -1 = last key)"),
     maxResults: z.number().optional().describe("Page size for list responses"),
     offset: z.number().optional().describe("Page offset for list responses"),
+    notifyClass: z.string().optional().describe("add_notify: UAnimNotify subclass, 'AnimNotify_' prefix optional"),
+    time: z.number().optional().describe("add_notify: trigger time in seconds"),
+    trackName: z.string().optional().describe("add_notify: notify track name (created when missing, default '1')"),
+    notifyIndex: z.number().optional().describe("remove_notify: notify index from get_sequence_notifies"),
+    curveType: z.enum(["Float", "Transform"]).optional().describe("add_curve/remove_curve: curve type (default 'Float')"),
+    keys: z.array(z.object({
+      time: z.number(),
+      value: z.number(),
+      interp: z.enum(["constant", "linear", "cubic"]).optional(),
+    })).optional().describe("set_curve_keys: [{time, value, interp?}], time in seconds"),
+    positions: z.array(z.array(z.number())).optional().describe("set_bone_track_keys: [[x,y,z],...] one entry per frame"),
+    rotations: z.array(z.array(z.number())).optional().describe("set_bone_track_keys: [[x,y,z,w],...] quaternion, one entry per frame"),
+    scales: z.array(z.array(z.number())).optional().describe("set_bone_track_keys: [[x,y,z],...] one entry per frame"),
+    sourcePath: z.string().optional().describe("copy_bone_pose_between_sequences: source AnimSequence asset path"),
+    destPath: z.string().optional().describe("copy_bone_pose_between_sequences: destination AnimSequence asset path"),
+    boneNames: z.array(z.string()).optional().describe("copy_bone_pose_between_sequences: bones to copy"),
+    sourceTime: z.number().optional().describe("copy_bone_pose_between_sequences: evaluation time in seconds on the source (default 0)"),
+    applyToAllDestFrames: z.boolean().optional().describe("copy_bone_pose_between_sequences: write the pose to every dest frame (default true) or just frame 0"),
   },
 );

@@ -11,6 +11,10 @@ Adapted code: `plugin/ue_mcp_bridge/Source/UE_MCP_Bridge/Private/Handlers/Materi
 `Source/MonolithMaterial/Private/MonolithMaterialActions.cpp`);
 `plugin/ue_mcp_bridge/Source/UE_MCP_Bridge/Private/Handlers/AnimationHandlers_Read.cpp`
 (the eight `FAnimationHandlers::Handle*` read bodies, ported from
+`Source/MonolithAnimation/Private/MonolithAnimationActions.cpp`);
+`plugin/ue_mcp_bridge/Source/UE_MCP_Bridge/Private/Handlers/AnimationHandlers_Write.cpp`
+(the seven `FAnimationHandlers::Handle*` write bodies - notifies, curves,
+curve keys, bone track keys and the bone pose copy, ported from
 `Source/MonolithAnimation/Private/MonolithAnimationActions.cpp`).
 
 Upstream: https://github.com/tumourlove/monolith
