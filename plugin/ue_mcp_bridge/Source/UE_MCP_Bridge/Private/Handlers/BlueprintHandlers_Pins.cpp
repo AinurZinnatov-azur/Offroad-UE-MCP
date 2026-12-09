@@ -19,6 +19,8 @@
 #include "K2Node_ExecutionSequence.h"
 #include "K2Node_Select.h"
 #include "K2Node_Switch.h"
+#include "K2Node_VariableGet.h"
+#include "K2Node_VariableSet.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Internationalization/Text.h"
 #include "ScopedTransaction.h"
@@ -549,6 +551,224 @@ TSharedPtr<FJsonValue> FBlueprintHandlers::RemovePin(const TSharedPtr<FJsonObjec
 	Result->SetStringField(TEXT("blueprintPath"), Blueprint->GetPathName());
 	Result->SetStringField(TEXT("nodeId"), Node->NodeGuid.ToString());
 	Result->SetStringField(TEXT("removedPin"), RemovedName);
+	Result->SetArrayField(TEXT("pins"), BPNodePinArray(Node));
+	return MCPResult(Result);
+}
+
+TSharedPtr<FJsonValue> FBlueprintHandlers::PromotePinToVariable(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (auto Err = RequireStringAlt(Params, TEXT("blueprintPath"), TEXT("assetPath"), AssetPath)) return Err;
+	FString NodeId;
+	if (auto Err = RequireStringAlt(Params, TEXT("nodeId"), TEXT("nodeName"), NodeId)) return Err;
+	const FString GraphName = OptionalString(Params, TEXT("graphName"), TEXT(""));
+	FString PinName;
+	if (auto Err = RequireString(Params, TEXT("pinName"), PinName)) return Err;
+	const FString RequestedName = OptionalString(Params, TEXT("variableName"), TEXT(""));
+
+	UBlueprint* Blueprint = LoadBlueprint(AssetPath);
+	if (!Blueprint)
+	{
+		return MCPError(FString::Printf(TEXT("Blueprint not found: %s"), *AssetPath));
+	}
+	FString ResolveError;
+	UEdGraphNode* Node = ResolveNodeForEdit(Blueprint, GraphName, NodeId, ResolveError);
+	if (!Node)
+	{
+		return MCPError(ResolveError);
+	}
+	FString PinError;
+	UEdGraphPin* Pin = FindPinForEdit(Node, PinName, PinError);
+	if (!Pin)
+	{
+		return MCPError(PinError);
+	}
+
+	// Our own refusals (exec, wildcard, container), each with its own reason, then the editor's own
+	// gate (UEdGraphSchema_K2::CanPromotePinToVariable) for the cases we
+	// leave to the engine: delegate pins, types illegal as blueprint
+	// variables, macro/function-library blueprints, non-connectable pins.
+	if (Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Exec)
+	{
+		return MCPError(FString::Printf(TEXT("Cannot promote the execution (exec) pin '%s' to a variable."), *Pin->PinName.ToString()));
+	}
+	if (Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Wildcard)
+	{
+		return MCPError(FString::Printf(TEXT("Cannot promote the wildcard pin '%s' to a variable; resolve its type first."), *Pin->PinName.ToString()));
+	}
+	if (Pin->PinType.ContainerType != EPinContainerType::None)
+	{
+		return MCPError(FString::Printf(TEXT("Pin '%s' is a container (Array/Set/Map); promote_pin_to_variable refuses containers. Add the variable and wire it manually."), *Pin->PinName.ToString()));
+	}
+	const UEdGraphSchema_K2* K2Schema = GetDefault<UEdGraphSchema_K2>();
+	if (!K2Schema->CanPromotePinToVariable(*Pin, /*bToMemberVariable=*/true))
+	{
+		return MCPError(FString::Printf(TEXT("Pin '%s' (type %s) cannot be promoted to a variable: delegate pins, types illegal as Blueprint variables, macro/function-library blueprints and non-connectable pins are refused."),
+			*Pin->PinName.ToString(), *PinTypeToString(Pin->PinType)));
+	}
+
+	// Naming: an explicit name that collides is the caller's typo and errors
+	// (Monolith parity); the pin-derived default follows the editor and takes
+	// a numeric suffix instead of failing.
+	FName VarName;
+	if (!RequestedName.IsEmpty())
+	{
+		bool bTaken = false;
+		for (const FBPVariableDescription& Existing : Blueprint->NewVariables)
+		{
+			if (Existing.VarName == FName(*RequestedName))
+			{
+				bTaken = true;
+				break;
+			}
+		}
+		if (bTaken)
+		{
+			TArray<FString> Names;
+			for (const FBPVariableDescription& Existing : Blueprint->NewVariables)
+			{
+				if (Names.Num() >= 20)
+				{
+					break;
+				}
+				Names.Add(Existing.VarName.ToString());
+			}
+			return MCPError(FString::Printf(TEXT("A variable named '%s' already exists in this Blueprint (variables: %s). Pass a unique variableName."),
+				*RequestedName, *FString::Join(Names, TEXT(", "))));
+		}
+		VarName = FName(*RequestedName);
+	}
+	else
+	{
+		VarName = FBlueprintEditorUtils::FindUniqueKismetName(Blueprint, Pin->PinName.ToString());
+	}
+
+	UEdGraph* Graph = Node->GetGraph();
+	if (!Graph)
+	{
+		return MCPError(FString::Printf(TEXT("Node '%s' has no hosting graph."), *NodeId));
+	}
+
+	const EEdGraphPinDirection PinDir = Pin->Direction;
+	const FEdGraphPinType VarType = Pin->PinType;
+	const FString PinDefault = Pin->GetDefaultAsString();
+
+	FScopedTransaction Transaction(NSLOCTEXT("UEMCPBridge", "BlueprintPromotePin", "Blueprint: promote pin to variable"));
+	Blueprint->Modify();
+	Graph->Modify();
+	Node->Modify();
+
+	if (!FBlueprintEditorUtils::AddMemberVariable(Blueprint, VarName, VarType, PinDefault))
+	{
+		return MCPError(FString::Printf(TEXT("Failed to add variable '%s' to the Blueprint."), *VarName.ToString()));
+	}
+
+	// Adding the variable can regenerate pins; re-find like the editor's
+	// FBlueprintEditor::DoPromoteToVariable does.
+	Pin = Node->FindPin(FName(*PinName), PinDir);
+	if (!Pin)
+	{
+		return MCPError(FString::Printf(TEXT("Variable '%s' was added, but pin '%s' could not be found again on node '%s' to wire it."),
+			*VarName.ToString(), *PinName, *NodeId));
+	}
+
+	// The editor's mapping (FBlueprintEditor::DoPromoteToVariable): an input
+	// pin promotes to a Get node wired into it, an output pin to a Set node
+	// reading it. Monolith has the two swapped; FBlueprintEditor::DoPromoteToVariable agrees
+	// on this direction.
+	UK2Node_Variable* VarNode = nullptr;
+	if (PinDir == EGPD_Input)
+	{
+		UK2Node_VariableGet* GetNode = NewObject<UK2Node_VariableGet>(Graph);
+		GetNode->VariableReference.SetSelfMember(VarName);
+		GetNode->NodePosX = Node->NodePosX - 200;
+		GetNode->NodePosY = Node->NodePosY;
+		Graph->AddNode(GetNode, false, false);
+		GetNode->CreateNewGuid();
+		// AllocateDefaultPins MUST run BEFORE PostPlacedNewNode (see AddNode, #627).
+		GetNode->AllocateDefaultPins();
+		GetNode->PostPlacedNewNode();
+		VarNode = GetNode;
+	}
+	else
+	{
+		UK2Node_VariableSet* SetNode = NewObject<UK2Node_VariableSet>(Graph);
+		SetNode->VariableReference.SetSelfMember(VarName);
+		SetNode->NodePosX = Node->NodePosX + 200;
+		SetNode->NodePosY = Node->NodePosY;
+		Graph->AddNode(SetNode, false, false);
+		SetNode->CreateNewGuid();
+		SetNode->AllocateDefaultPins();
+		SetNode->PostPlacedNewNode();
+		VarNode = SetNode;
+	}
+
+	// The variable node's data pin: the value output on a Get, the value input
+	// on a Set - the first non-exec pin in that direction.
+	UEdGraphPin* DataPin = nullptr;
+	for (UEdGraphPin* Candidate : VarNode->Pins)
+	{
+		if (Candidate && Candidate->PinType.PinCategory != UEdGraphSchema_K2::PC_Exec
+			&& Candidate->Direction == (PinDir == EGPD_Input ? EGPD_Output : EGPD_Input))
+		{
+			DataPin = Candidate;
+			break;
+		}
+	}
+	if (!DataPin)
+	{
+		return MCPError(FString::Printf(TEXT("The variable node for '%s' has no %s data pin to wire."),
+			*VarName.ToString(), PinDir == EGPD_Input ? TEXT("output") : TEXT("input")));
+	}
+
+	// Connecting into an already-fed input breaks the old producer links
+	// inside the schema (CONNECT_RESPONSE_BREAK_OTHERS), the same outcome as
+	// the editor's autowire; an output pin keeps its consumers and just feeds
+	// the new Set.
+	const int32 ProducersBefore = Pin->LinkedTo.Num();
+	bool bConnected = false;
+	if (PinDir == EGPD_Input)
+	{
+		bConnected = K2Schema->TryCreateConnection(DataPin, Pin);
+	}
+	else
+	{
+		bConnected = K2Schema->TryCreateConnection(Pin, DataPin);
+	}
+	if (!bConnected)
+	{
+		return MCPError(FString::Printf(TEXT("Could not wire the %s node for variable '%s' into pin '%s' (pin type %s vs variable type %s)."),
+			PinDir == EGPD_Input ? TEXT("Get") : TEXT("Set"),
+			*VarName.ToString(), *Pin->PinName.ToString(),
+			*PinTypeToString(Pin->PinType), *PinTypeToString(DataPin->PinType)));
+	}
+
+	FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
+
+	// Re-read as stored (Global Constraints): the variable description comes
+	// back from the blueprint, not from the request.
+	FString StoredType;
+	for (const FBPVariableDescription& Var : Blueprint->NewVariables)
+	{
+		if (Var.VarName == VarName)
+		{
+			StoredType = PinTypeToString(Var.VarType);
+			break;
+		}
+	}
+
+	TSharedPtr<FJsonObject> Variable = MakeShared<FJsonObject>();
+	Variable->SetStringField(TEXT("name"), VarName.ToString());
+	Variable->SetStringField(TEXT("type"), StoredType);
+
+	auto Result = MCPSuccess();
+	Result->SetStringField(TEXT("blueprintPath"), Blueprint->GetPathName());
+	Result->SetObjectField(TEXT("variable"), Variable);
+	Result->SetStringField(TEXT("createdNodeId"), VarNode->NodeGuid.ToString());
+	Result->SetStringField(TEXT("graph"), Graph->GetName());
+	Result->SetStringField(TEXT("pinDirection"), PinDir == EGPD_Input ? TEXT("input") : TEXT("output"));
+	Result->SetNumberField(TEXT("connectionsMade"), 1);
+	Result->SetNumberField(TEXT("linksBroken"), PinDir == EGPD_Input ? ProducersBefore : 0);
 	Result->SetArrayField(TEXT("pins"), BPNodePinArray(Node));
 	return MCPResult(Result);
 }

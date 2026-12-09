@@ -159,6 +159,10 @@ void FBlueprintHandlers::RegisterHandlers(FMCPHandlerRegistry& Registry)
 	Registry.RegisterHandler(TEXT("recombine_pin"), &RecombinePin);
 	Registry.RegisterHandler(TEXT("add_pin"), &AddPin);
 	Registry.RegisterHandler(TEXT("remove_pin"), &RemovePin);
+
+	// Phase 3 (plan 2026-12-09, task 6): promote a pin to a member variable,
+	// adapted from Monolith.
+	Registry.RegisterHandler(TEXT("promote_pin_to_variable"), &PromotePinToVariable);
 }
 
 // ---------------------------------------------------------------------------
