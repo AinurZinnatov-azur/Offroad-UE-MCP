@@ -1150,6 +1150,47 @@ namespace
 		}
 		return Entry;
 	}
+
+	// Export the requested property paths of one found object onto its match
+	// entry, keyed by the spelling the caller used, so a caller reads values
+	// straight off a find_object search instead of replaying
+	// get_object_properties per path. Resolution follows the dotted/indexed
+	// paths set_object_property accepts. A path that does not resolve on this
+	// instance is named under missingProperties rather than failing the call:
+	// other matches of the same search may resolve it. Values reuse the export
+	// form get_object_properties returns and are truncated the same way, so a
+	// huge array on one match cannot flood the response.
+	void AttachRequestedProperties(UObject* Obj, const TArray<FString>& Wanted, TSharedPtr<FJsonObject>& Entry)
+	{
+		if (!Obj || Wanted.Num() == 0) return;
+		static constexpr int32 MaxValueChars = 2000;
+		TSharedPtr<FJsonObject> Values = MakeShared<FJsonObject>();
+		TArray<TSharedPtr<FJsonValue>> Missing;
+		for (const FString& Requested : Wanted)
+		{
+			FProperty* Prop = nullptr;
+			void* ValueAddr = nullptr;
+			UObject* LeafOwner = nullptr;
+			FString ResolveError;
+			if (!MCPJsonProperty::ResolveDottedPath(Obj, Requested, Prop, ValueAddr, LeafOwner, ResolveError))
+			{
+				Missing.Add(MakeShared<FJsonValueString>(Requested));
+				continue;
+			}
+			FString S;
+			Prop->ExportTextItem_Direct(S, ValueAddr, nullptr, LeafOwner ? LeafOwner : Obj, PPF_None);
+			if (S.Len() > MaxValueChars)
+			{
+				S = S.Left(MaxValueChars) + FString::Printf(TEXT("... [truncated, %d chars]"), S.Len());
+			}
+			Values->SetStringField(Requested, S);
+		}
+		Entry->SetObjectField(TEXT("properties"), Values);
+		if (Missing.Num() > 0)
+		{
+			Entry->SetArrayField(TEXT("missingProperties"), Missing);
+		}
+	}
 }
 
 // #802: find a live UObject and report the path that addresses it.
@@ -1167,6 +1208,20 @@ TSharedPtr<FJsonValue> FEditorHandlers::FindLiveObjects(const TSharedPtr<FJsonOb
 	const bool bIncludeDefaults = OptionalBool(Params, TEXT("includeDefaults"), false);
 	const bool bExactClass = OptionalBool(Params, TEXT("exactClass"), false);
 	const int32 Limit = FMath::Clamp(OptionalInt(Params, TEXT("limit"), 50), 1, 1000);
+
+	// Per-match property export: when set, every match reports the exported
+	// value of each requested path under 'properties' (and the paths that did
+	// not resolve on that particular instance under 'missingProperties').
+	TArray<FString> WantedProperties;
+	const TArray<TSharedPtr<FJsonValue>>* PropertyValues = nullptr;
+	if (Params->TryGetArrayField(TEXT("properties"), PropertyValues) && PropertyValues)
+	{
+		for (const TSharedPtr<FJsonValue>& V : *PropertyValues)
+		{
+			FString P;
+			if (V.IsValid() && V->TryGetString(P) && !P.IsEmpty()) WantedProperties.Add(P);
+		}
+	}
 
 	// An exact path is a lookup, not a search: report whether it resolves
 	// rather than failing the call, because "is this instance still there" is
@@ -1189,7 +1244,9 @@ TSharedPtr<FJsonValue> FEditorHandlers::FindLiveObjects(const TSharedPtr<FJsonOb
 		// A pending-kill object still answers to its path, and calling into it
 		// is the crash the caller is walking towards. Report it here.
 		Result->SetBoolField(TEXT("isValid"), IsValid(Found));
-		Result->SetObjectField(TEXT("object"), DescribeLiveObject(Found));
+		TSharedPtr<FJsonObject> FoundEntry = DescribeLiveObject(Found);
+		AttachRequestedProperties(Found, WantedProperties, FoundEntry);
+		Result->SetObjectField(TEXT("object"), FoundEntry);
 		return MCPResult(Result);
 	}
 
@@ -1246,7 +1303,9 @@ TSharedPtr<FJsonValue> FEditorHandlers::FindLiveObjects(const TSharedPtr<FJsonOb
 		++TotalMatches;
 		if (Matches.Num() < Limit)
 		{
-			Matches.Add(MakeShared<FJsonValueObject>(DescribeLiveObject(Obj)));
+			TSharedPtr<FJsonObject> Entry = DescribeLiveObject(Obj);
+			AttachRequestedProperties(Obj, WantedProperties, Entry);
+			Matches.Add(MakeShared<FJsonValueObject>(Entry));
 		}
 	};
 

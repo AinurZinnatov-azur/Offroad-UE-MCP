@@ -272,6 +272,7 @@ void FEditorHandlers::RegisterHandlers(FMCPHandlerRegistry& Registry)
 	Registry.RegisterHandler(TEXT("run_stat_command"), &RunStatCommand);
 	Registry.RegisterHandler(TEXT("set_scalability"), &SetScalability);
 	Registry.RegisterHandler(TEXT("set_cvars"), &SetCVars);
+	Registry.RegisterHandler(TEXT("get_cvars"), &GetCVars);
 	Registry.RegisterHandler(TEXT("build_geometry"), &BuildGeometry);
 	Registry.RegisterHandler(TEXT("build_hlod"), &BuildHlod);
 	Registry.RegisterHandler(TEXT("list_crashes"), &ListCrashes);
@@ -2355,6 +2356,118 @@ TSharedPtr<FJsonValue> FEditorHandlers::SetCVars(const TSharedPtr<FJsonObject>& 
 	if (NotFound.Num() > 0) Result->SetArrayField(TEXT("notFound"), NotFound);
 	return MCPResult(Result);
 }
+
+// Read console variables by exact name or by prefix. Each row carries the
+// current value, the variable's real type and a trimmed help text, read live
+// from the console manager so an answer reflects what the cvar is right now,
+// including a value this session wrote with set_cvars. A name that resolves to
+// nothing is reported under 'missing' rather than failing the call, so one
+// typo cannot hide the answers for the names that did resolve. The prefix
+// enumeration is sorted before pagination: the console manager does not
+// promise a visit order, and unsorted pages would not be stable across calls.
+TSharedPtr<FJsonValue> FEditorHandlers::GetCVars(const TSharedPtr<FJsonObject>& Params)
+{
+	static constexpr int32 MaxHelpChars = 200;
+
+	auto BuildRow = [](const FString& Name, IConsoleObject* Obj) -> TSharedPtr<FJsonObject>
+	{
+		TSharedPtr<FJsonObject> Row = MakeShared<FJsonObject>();
+		Row->SetStringField(TEXT("name"), Name);
+		if (!Obj) return Row;
+		IConsoleVariable* CVar = Obj->AsVariable();
+		if (!CVar)
+		{
+			// Registered console commands have no value to read.
+			Row->SetStringField(TEXT("type"), TEXT("command"));
+			return Row;
+		}
+		// A variable answers exactly one of the four typed accessors.
+		FString Type = TEXT("float");
+		if (Obj->AsVariableBool()) Type = TEXT("bool");
+		else if (Obj->AsVariableInt()) Type = TEXT("int");
+		else if (Obj->AsVariableString()) Type = TEXT("string");
+		Row->SetStringField(TEXT("type"), Type);
+		Row->SetStringField(TEXT("value"), CVar->GetString());
+		FString Help = Obj->GetHelp();
+		Help.ReplaceInline(TEXT("\r"), TEXT(""));
+		Help.ReplaceInline(TEXT("\n"), TEXT(" "));
+		if (Help.Len() > MaxHelpChars) Help = Help.Left(MaxHelpChars) + TEXT("...");
+		Row->SetStringField(TEXT("help"), Help);
+		return Row;
+	};
+
+	const TArray<TSharedPtr<FJsonValue>>* NameValues = nullptr;
+	if (Params->TryGetArrayField(TEXT("names"), NameValues) && NameValues && NameValues->Num() > 0)
+	{
+		TArray<TSharedPtr<FJsonValue>> Rows;
+		TArray<TSharedPtr<FJsonValue>> Missing;
+		TArray<FString> Seen;
+		for (const TSharedPtr<FJsonValue>& V : *NameValues)
+		{
+			FString Name;
+			if (!V.IsValid() || !V->TryGetString(Name) || Name.IsEmpty() || Seen.Contains(Name)) continue;
+			Seen.Add(Name);
+			IConsoleVariable* CVar = IConsoleManager::Get().FindConsoleVariable(*Name);
+			if (!CVar)
+			{
+				Missing.Add(MakeShared<FJsonValueString>(Name));
+				continue;
+			}
+			Rows.Add(MakeShared<FJsonValueObject>(BuildRow(Name, CVar)));
+		}
+
+		auto Result = MCPSuccess();
+		Result->SetArrayField(TEXT("cvars"), Rows);
+		Result->SetNumberField(TEXT("count"), Rows.Num());
+		Result->SetArrayField(TEXT("missing"), Missing);
+		if (Missing.Num() > 0)
+		{
+			Result->SetStringField(TEXT("note"), TEXT("Names under 'missing' are not registered console variables."));
+		}
+		return MCPResult(Result);
+	}
+
+	const FString Prefix = OptionalString(Params, TEXT("prefix"));
+	if (Prefix.IsEmpty())
+	{
+		return MCPError(TEXT("Provide 'names' (array of console variable names) or 'prefix' (name prefix, case-insensitive)"));
+	}
+
+	// The enumeration already narrows by prefix but does not document its case
+	// rule, so re-check case-insensitively. Commands are skipped: they have no
+	// value to report and this action is about variables.
+	TArray<FString> MatchedNames;
+	IConsoleManager::Get().ForEachConsoleObjectThatStartsWith(
+		FConsoleObjectVisitor::CreateLambda(
+			[&MatchedNames, &Prefix](const TCHAR* Name, IConsoleObject* Obj)
+			{
+				if (!Obj || !Obj->AsVariable()) return;
+				const FString NameStr(Name);
+				if (NameStr.StartsWith(Prefix, ESearchCase::IgnoreCase)) MatchedNames.Add(NameStr);
+			}), *Prefix);
+	MatchedNames.Sort();
+
+	const int32 MaxResults = FMath::Clamp(OptionalInt(Params, TEXT("maxResults"), 100), 1, 1000);
+	const int32 Offset = FMath::Max(0, OptionalInt(Params, TEXT("offset"), 0));
+
+	TArray<TSharedPtr<FJsonValue>> Rows;
+	int32 Total = 0;
+	for (const FString& Name : MatchedNames)
+	{
+		const int32 Index = Total++;
+		if (Index < Offset || Index >= Offset + MaxResults) continue;
+		Rows.Add(MakeShared<FJsonValueObject>(BuildRow(Name, IConsoleManager::Get().FindConsoleVariable(*Name))));
+	}
+
+	auto Result = MCPSuccess();
+	Result->SetArrayField(TEXT("cvars"), Rows);
+	Result->SetNumberField(TEXT("count"), Rows.Num());
+	Result->SetNumberField(TEXT("totalMatches"), Total);
+	Result->SetNumberField(TEXT("offset"), Offset);
+	Result->SetBoolField(TEXT("hasMore"), Offset + Rows.Num() < Total);
+	return MCPResult(Result);
+}
+
 TSharedPtr<FJsonValue> FEditorHandlers::ListCrashes(const TSharedPtr<FJsonObject>& Params)
 {
 	FString CrashesDir = FPaths::ProjectSavedDir() / TEXT("Crashes");
