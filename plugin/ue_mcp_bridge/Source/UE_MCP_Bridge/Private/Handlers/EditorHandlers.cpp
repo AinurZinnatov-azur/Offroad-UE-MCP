@@ -287,6 +287,7 @@ void FEditorHandlers::RegisterHandlers(FMCPHandlerRegistry& Registry)
 	// #126: fast-forward PIE game time
 	Registry.RegisterHandler(TEXT("set_pie_time_scale"), &SetPieTimeScale);
 	Registry.RegisterHandler(TEXT("capture_scene_png"), &CaptureScenePng);
+	Registry.RegisterHandler(TEXT("capture_sequence_frames"), &CaptureSequenceFrames);
 	Registry.RegisterHandler(TEXT("set_realtime"), &SetRealtime);
 	Registry.RegisterHandler(TEXT("get_pie_pawn"), &GetPiePawn);
 	Registry.RegisterHandler(TEXT("invoke_function"), &InvokeFunction);
@@ -2592,124 +2593,6 @@ TSharedPtr<FJsonValue> FEditorHandlers::CheckForCrashes(const TSharedPtr<FJsonOb
 	auto Result = MCPSuccess();
 	Result->SetNumberField(TEXT("recentCrashCount"), RecentCrashes.Num());
 	Result->SetArrayField(TEXT("recentCrashes"), RecentCrashes);
-	return MCPResult(Result);
-}
-TSharedPtr<FJsonValue> FEditorHandlers::CaptureScenePng(const TSharedPtr<FJsonObject>& Params)
-{
-	// #599: allow capturing the PIE world (not just the editor world) so a
-	// framed shot reflects the running game.
-	const FString WorldScope = OptionalString(Params, TEXT("world"), TEXT("editor"));
-	UWorld* World = ResolveWorldFromParams(Params, *WorldScope);
-	if (!World) return MCPError(FString::Printf(TEXT("World not available for scope '%s'"), *WorldScope));
-
-	FString OutputPath;
-	if (auto Err = RequireString(Params, TEXT("outputPath"), OutputPath)) return Err;
-
-	// Resolution
-	int32 Width = OptionalInt(Params, TEXT("width"), 1280);
-	int32 Height = OptionalInt(Params, TEXT("height"), 720);
-	Width = FMath::Clamp(Width, 16, 8192);
-	Height = FMath::Clamp(Height, 16, 8192);
-
-	const double Fov = OptionalNumber(Params, TEXT("fov"), 90.0);
-
-	FVector Location = OptionalVec3(Params, TEXT("location"));
-	FRotator Rotation = OptionalRotator(Params, TEXT("rotation"));
-
-	// #599: focusActorLabel frames the capture on a specific actor by computing
-	// a camera position from the actor's bounds and looking at its center.
-	const FString FocusLabel = OptionalString(Params, TEXT("focusActorLabel"));
-	if (!FocusLabel.IsEmpty())
-	{
-		AActor* Focus = FindActorByLabelNameOrPath(World, FocusLabel);
-		if (!Focus) return MCPError(FString::Printf(TEXT("focusActorLabel not found: %s"), *FocusLabel));
-		FVector Origin, Extent;
-		Focus->GetActorBounds(false, Origin, Extent);
-		const double Radius = FMath::Max(Extent.Size(), 50.0);
-		// Distance so the bounds fill the frame at the given FOV, with margin.
-		const double Distance = (Radius / FMath::Tan(FMath::DegreesToRadians(Fov * 0.5))) * OptionalNumber(Params, TEXT("focusMargin"), 1.5);
-		// Default framing direction (front-ish, slightly above); overridable.
-		FVector Dir = OptionalVec3(Params, TEXT("focusDirection"), FVector(-1.0, -1.0, 0.6));
-		if (!Dir.Normalize()) Dir = FVector(-1, -1, 0.6).GetSafeNormal();
-		Location = Origin + Dir * Distance;
-		Rotation = (Origin - Location).Rotation();
-	}
-
-	// Find or spawn the reusable capture actor.
-	static const FString CaptureLabel = TEXT("__ClaudeSceneCapture");
-	ASceneCapture2D* CaptureActor = nullptr;
-	for (TActorIterator<ASceneCapture2D> It(World); It; ++It)
-	{
-		if (It->GetActorLabel() == CaptureLabel)
-		{
-			CaptureActor = *It;
-			break;
-		}
-	}
-	if (!CaptureActor)
-	{
-		FActorSpawnParameters SpawnParams;
-		SpawnParams.ObjectFlags |= RF_Transient;
-		CaptureActor = World->SpawnActor<ASceneCapture2D>(ASceneCapture2D::StaticClass(), Location, Rotation, SpawnParams);
-		if (!CaptureActor) return MCPError(TEXT("Failed to spawn SceneCapture2D actor"));
-		CaptureActor->SetActorLabel(CaptureLabel);
-		CaptureActor->SetActorHiddenInGame(true);
-	}
-	CaptureActor->SetActorLocationAndRotation(Location, Rotation);
-
-	USceneCaptureComponent2D* Comp = CaptureActor->GetCaptureComponent2D();
-	if (!Comp) return MCPError(TEXT("SceneCapture2D has no capture component"));
-	Comp->FOVAngle = (float)Fov;
-	Comp->CaptureSource = ESceneCaptureSource::SCS_FinalColorLDR;
-	Comp->bCaptureEveryFrame = false;
-	Comp->bCaptureOnMovement = false;
-
-	// Transient render target
-	UTextureRenderTarget2D* RT = UKismetRenderingLibrary::CreateRenderTarget2D(
-		World, Width, Height, ETextureRenderTargetFormat::RTF_RGBA8_SRGB, FLinearColor::Black, false);
-	if (!RT) return MCPError(TEXT("Failed to create RenderTarget2D"));
-	Comp->TextureTarget = RT;
-
-	// #662: force-stream all textures to full resolution and flush the render
-	// thread so the capture is a complete, resident frame rather than the
-	// unloaded-texture checker or a stale cached image. Double-capture ensures
-	// streamed mips that arrive after the first pass are present in the second.
-	const bool bFullyLoadTextures = OptionalBool(Params, TEXT("fullyLoadTextures"), true);
-	if (bFullyLoadTextures)
-	{
-		IStreamingManager::Get().StreamAllResources(0.0f);
-		FlushRenderingCommands();
-		Comp->CaptureScene();
-		FlushRenderingCommands();
-	}
-	Comp->CaptureScene();
-	FlushRenderingCommands();
-
-	// Split outputPath into directory + filename for ExportRenderTarget.
-	FString AbsPath = OutputPath;
-	if (FPaths::IsRelative(AbsPath))
-	{
-		AbsPath = FPaths::Combine(FPaths::ProjectDir(), AbsPath);
-	}
-	if (!AbsPath.EndsWith(TEXT(".png"))) AbsPath += TEXT(".png");
-	FString OutDir = FPaths::GetPath(AbsPath);
-	FString OutName = FPaths::GetCleanFilename(AbsPath);
-	IFileManager::Get().MakeDirectory(*OutDir, /*Tree*/ true);
-
-	UKismetRenderingLibrary::ExportRenderTarget(World, RT, OutDir, OutName);
-
-	const int64 Size = IFileManager::Get().FileSize(*AbsPath);
-	if (Size < 0)
-	{
-		return MCPError(FString::Printf(TEXT("Export did not produce a file at %s"), *AbsPath));
-	}
-
-	auto Result = MCPSuccess();
-	Result->SetStringField(TEXT("path"), AbsPath);
-	Result->SetNumberField(TEXT("width"), Width);
-	Result->SetNumberField(TEXT("height"), Height);
-	Result->SetNumberField(TEXT("sizeBytes"), (double)Size);
-	Result->SetStringField(TEXT("actorLabel"), CaptureLabel);
 	return MCPResult(Result);
 }
 

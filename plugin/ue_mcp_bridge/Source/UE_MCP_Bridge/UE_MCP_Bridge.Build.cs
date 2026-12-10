@@ -40,6 +40,8 @@ public class UE_MCP_Bridge : ModuleRules
 	// Private/Tests/BlueprintPinTests.cpp: same reason.
 	// Private/Tests/MeshInspectTests.cpp: same reason.
 	// Private/Tests/EditorReadTests.cpp: same reason.
+	// Private/Tests/EditorCaptureTests.cpp: same reason.
+	// Private/Handlers/EditorHandlers_Capture.cpp: same reason.
 	// Private/Tests/MeshLodTests.cpp: same reason. The LOD and geometry
 	// handlers also pull in GeometryScriptingCore, GeometryFramework and
 	// MeshConversion; GeometryCore arrives as a public dependency of
@@ -89,6 +91,7 @@ public class UE_MCP_Bridge : ModuleRules
 				"GeometryFramework",
 				"GeometryScriptingCore",
 				"HTTP",
+				"ImageCore",
 				"ImageWrapper",
 				"InputCore",
 				"Kismet",
