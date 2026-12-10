@@ -107,6 +107,8 @@ const READ_VERBS: ReadonlySet<string> = new Set<string>([
   ...READ_PREFIXES,
   "is", "scan", "sample", "health", "diagnose", "compare", "query", "dump",
   "fetch", "lookup", "enumerate",
+  // Reads accumulated session data without advancing it (pie_session_poll).
+  "poll",
 ]);
 
 /**

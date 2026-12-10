@@ -152,6 +152,14 @@ private:
 	static TSharedPtr<FJsonValue> PieInjectKey(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> PieInjectInputAction(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> PieReleaseInput(const TSharedPtr<FJsonObject>& Params);
+	// PIE sessions: scripted input timelines with sampled telemetry. Start
+	// launches PIE itself when none is running; poll pages the accumulated
+	// data; stop ends the session. list_errored_blueprints is the preflight
+	// scan - Blueprints that would block play with a compile-error modal.
+	static TSharedPtr<FJsonValue> PieSessionStart(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> PieSessionPoll(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> PieSessionStop(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> ListErroredBlueprints(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> InvokeObjectFunction(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> InvokeObjectFunctions(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> GetObjectProperties(const TSharedPtr<FJsonObject>& Params);

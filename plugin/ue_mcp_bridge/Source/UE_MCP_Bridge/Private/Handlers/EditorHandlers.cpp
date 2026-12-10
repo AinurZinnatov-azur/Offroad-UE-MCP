@@ -3,6 +3,7 @@
 #include "HandlerRegistry.h"
 #include "HandlerUtils.h"
 #include "PIEInputHelpers_Internal.h"
+#include "PIESessionHelpers_Internal.h"
 
 #include "MessageLogModule.h"
 #include "IMessageLogListing.h"
@@ -49,6 +50,9 @@
 #include "Logging/MessageLog.h"
 #include "HighResScreenshot.h"
 #include "Framework/Application/SlateApplication.h"
+// This engine's GameViewportClient.h forward-declares SViewport only; the
+// full type is required for the implicit TSharedRef<SViewport> -> TSharedRef<SWidget>
+// upcast in the PIE capture path.
 #include "Widgets/SViewport.h"
 #include "Widgets/SWindow.h"
 #include "IImageWrapper.h"
@@ -258,6 +262,16 @@ void FEditorHandlers::RegisterHandlers(FMCPHandlerRegistry& Registry)
 	Registry.RegisterHandler(TEXT("pie_inject_key"), &PieInjectKey);
 	Registry.RegisterHandler(TEXT("pie_inject_input_action"), &PieInjectInputAction);
 	Registry.RegisterHandler(TEXT("pie_release_input"), &PieReleaseInput);
+	// PIE sessions. pie_session_start can launch PIE and return while the
+	// session manager waits for the world, so it gets the same generous
+	// timeout as invoke_object_functions; poll/stop/preflight are instant.
+	// The PIE-end delegate stops sessions whose world went away - same
+	// reasoning as the input registries above. Idempotent: binds once.
+	UEMCPPieSession::FPieSessionManager::Get().EnsurePieEndHook();
+	Registry.RegisterHandlerWithTimeout(TEXT("pie_session_start"), &PieSessionStart, 300.0f);
+	Registry.RegisterHandler(TEXT("pie_session_poll"), &PieSessionPoll);
+	Registry.RegisterHandler(TEXT("pie_session_stop"), &PieSessionStop);
+	Registry.RegisterHandler(TEXT("list_errored_blueprints"), &ListErroredBlueprints);
 	Registry.RegisterHandler(TEXT("invoke_object_function"), &InvokeObjectFunction);
 	Registry.RegisterHandlerWithTimeout(TEXT("invoke_object_functions"), &InvokeObjectFunctions, 300.0f);
 	Registry.RegisterHandler(TEXT("get_object_properties"), &GetObjectProperties);
