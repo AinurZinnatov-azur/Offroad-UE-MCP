@@ -82,6 +82,9 @@ export const levelTool: ToolDef = categoryTool(
     place_actors_batch: bp("Bulk-spawn StaticMeshActors with per-instance mesh + transform. Params: actors[]: [{staticMesh, location?, rotation?, scale?, label?}]. Mesh loads cached per path. Returns spawned/failedMesh/failedSpawn counts + labels (#264)", "place_actors_batch", (p) => ({ actors: p.actors })),
     line_trace: bp("Line trace in the editor world. Traces simple collision by default, the same as a gameplay trace, so the result matches what the running game hits; pass traceComplex to trace per-triangle instead. channel picks the collision channel, including channels this project renamed in its collision settings. The response echoes traceComplex and channel, and faceIndex is only present on a complex hit. Returns hit + actorLabel/actorClass/componentName/componentClass/location/impactPoint/normal/distance/faceIndex/boneName/physicalMaterial. Params: start (Vec3), end? (Vec3) OR direction? (Vec3) + distance? (default 200000), traceComplex? (default false), channel? (default Visibility), ignoreActors? (array of labels) (#420, #807)", "line_trace", (p) => ({ start: p.start, end: p.end, direction: p.direction, distance: p.distance, traceComplex: p.traceComplex, channel: p.channel, ignoreActors: p.ignoreActors })),
     snap_actor_to_floor: bp("Snap an actor's bounds-bottom to the first downward line-trace hit. Equivalent of the End-key shortcut, works on arbitrary geometry (not just Landscape). Params: actorLabel, floorOffset? (added to impact Z, default 0), maxDistance? (default 100000) (#419)", "snap_actor_to_floor", (p) => ({ actorLabel: p.actorLabel, floorOffset: p.floorOffset, maxDistance: p.maxDistance })),
+    duplicate_actor: bp("Duplicate a level actor through the editor's own duplicate path (the code a viewport Ctrl+D runs): the copy keeps the source's class, properties and attached children, and is placed into the source's own level, so an actor living in a sub-level is not copied out of it. Selection is not touched. Params: actorLabel, offset? (Vec3 added to the source location), newLabel? (editor label for the copy, must be free). Returns the copy's fresh transform + rollback", "duplicate_actor", (p) => ({ actorLabel: p.actorLabel, offset: p.offset, newLabel: p.newLabel })),
+    align_actors: bp("Align or evenly distribute the pivot locations of 2+ actors along one axis; the other two axes never move. Every label must resolve before anything moves, so one miss cannot half-align the rest. Params: actorLabels (>= 2), mode (min|max|center|distribute; center = mean, distribute = keep the two extremes and re-space the actors between them evenly), axis (x|y|z). Returns per-actor fresh locations", "align_actors", (p) => ({ actorLabels: p.actorLabels, mode: p.mode, axis: p.axis })),
+    randomize_transforms: bp("Deterministically scatter actors: per actor a random XY offset magnitude, an additive yaw and a uniform scale factor, drawn in actor order from one FRandomStream seeded by seed - the same seed reproduces the same scatter exactly, so seed sweeps are reproducible. A channel without its range is left untouched. Params: actorLabels, locationRange? ([min,max] offset magnitude), rotationRange? ([min,max] additive yaw degrees), scaleRange? ([min,max] uniform scale factor on top of the current scale), seed? (default 0). Returns per-actor fresh transforms", "randomize_transforms", (p) => ({ actorLabels: p.actorLabels, locationRange: p.locationRange, rotationRange: p.rotationRange, scaleRange: p.scaleRange, seed: p.seed })),
   },
   undefined,  // actionDocs auto-generated from descriptions
   {
@@ -190,7 +193,7 @@ export const levelTool: ToolDef = categoryTool(
     loadedOnly: z.boolean().optional().describe("list_actor_descs: only actors currently streamed in (#746)"),
     unloadedOnly: z.boolean().optional().describe("list_actor_descs: only actors that exist on disk but are not streamed in (#746)"),
     limit: z.number().optional().describe("list_actor_descs: max descriptors returned (default 500) (#746)"),
-    mode: z.string().optional().describe("load_actor_descs: pin (make resident, default) | unpin (release) (#746)"),
+    mode: z.string().optional().describe("load_actor_descs: pin (make resident, default) | unpin (release) (#746); align_actors: min | max | center | distribute"),
     maxActors: z.number().optional().describe("load_actor_descs: refuse to act on more than this many actors (default 256) (#746)"),
     childLabel: z.string().optional(),
     parentLabel: z.string().optional(),
@@ -212,6 +215,12 @@ export const levelTool: ToolDef = categoryTool(
     countZ: z.number().optional(),
     jitter: z.number().optional().describe("spawn_grid: per-axis location jitter"),
     offset: Vec3.optional(),
+    newLabel: z.string().optional().describe("duplicate_actor: editor label for the copy"),
+    axis: z.string().optional().describe("align_actors: axis to align along, x | y | z"),
+    seed: z.number().optional().describe("randomize_transforms: seed of the random sequence; same seed, same scatter (default 0)"),
+    locationRange: z.array(z.number()).length(2).optional().describe("randomize_transforms: [min, max] of the random XY offset magnitude"),
+    rotationRange: z.array(z.number()).length(2).optional().describe("randomize_transforms: [min, max] of the additive yaw in degrees"),
+    scaleRange: z.array(z.number()).length(2).optional().describe("randomize_transforms: [min, max] of the uniform scale factor applied on top of the current scale"),
     actors: z.array(z.object({
       staticMesh: z.string(),
       location: Vec3.optional(),

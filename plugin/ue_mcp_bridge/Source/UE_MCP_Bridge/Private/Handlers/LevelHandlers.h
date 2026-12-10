@@ -127,4 +127,11 @@ private:
 	static TSharedPtr<FJsonValue> AddPostProcessBlendable(const TSharedPtr<FJsonObject>& Params);
 	// #637: export a selected actor's mesh to FBX plus a metadata sidecar JSON.
 	static TSharedPtr<FJsonValue> ExportActorFbx(const TSharedPtr<FJsonObject>& Params);
+	// Placement actions (adapted from Monolith): duplicate an actor through the
+	// editor's own duplicate path (children and level travel with it), align or
+	// evenly distribute pivots along one axis, and a seeded deterministic
+	// transform scatter. Bodies live in LevelHandlers_Place.cpp.
+	static TSharedPtr<FJsonValue> DuplicateActor(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> AlignActors(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> RandomizeTransforms(const TSharedPtr<FJsonObject>& Params);
 };

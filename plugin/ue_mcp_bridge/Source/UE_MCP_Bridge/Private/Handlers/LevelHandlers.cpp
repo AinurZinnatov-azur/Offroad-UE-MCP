@@ -172,6 +172,9 @@ void FLevelHandlers::RegisterHandlers(FMCPHandlerRegistry& Registry)
 	Registry.RegisterHandler(TEXT("spawn_grid"), &SpawnGrid);
 	Registry.RegisterHandler(TEXT("batch_translate"), &BatchTranslate);
 	Registry.RegisterHandler(TEXT("place_actors_batch"), &PlaceActorsBatch);
+	Registry.RegisterHandler(TEXT("duplicate_actor"), &DuplicateActor);
+	Registry.RegisterHandler(TEXT("align_actors"), &AlignActors);
+	Registry.RegisterHandler(TEXT("randomize_transforms"), &RandomizeTransforms);
 }
 
 TSharedPtr<FJsonValue> FLevelHandlers::GetOutliner(const TSharedPtr<FJsonObject>& Params)
