@@ -1,4 +1,5 @@
 #include "WidgetHandlers.h"
+#include "WidgetInteractiveHelpers_Internal.h"
 #include "HandlerRegistry.h"
 #include "HandlerUtils.h"
 #include "HandlerAssetCreate.h"
@@ -2077,7 +2078,25 @@ TSharedPtr<FJsonValue> FWidgetHandlers::AddWidgetToViewport(const TSharedPtr<FJs
 TSharedPtr<FJsonValue> FWidgetHandlers::InvokeRuntimeWidgetFunction(const TSharedPtr<FJsonObject>& Params)
 {
 	using namespace WidgetRuntime_Internal;
-	UWorld* World = ResolveRuntimeWorld();
+	MCP_CHECK_GAME_THREAD();
+	UWorld* World = nullptr;
+	if (Params->HasField(TEXT("pieInstance")))
+	{
+		int32 PIEInstance = INDEX_NONE;
+		if (!Params->TryGetNumberField(TEXT("pieInstance"), PIEInstance) || PIEInstance < 0)
+		{
+			return MCPError(TEXT("pieInstance must be a non-negative integer."));
+		}
+		World = GetPIEWorldByInstance(PIEInstance);
+		if (!World)
+		{
+			return MCPError(FString::Printf(TEXT("PIE instance %d is not running."), PIEInstance));
+		}
+	}
+	else
+	{
+		World = ResolveRuntimeWorld();
+	}
 	if (!World)
 	{
 		return MCPError(TEXT("No PIE world available. Is Play-In-Editor running?"));
@@ -2143,6 +2162,23 @@ TSharedPtr<FJsonValue> FWidgetHandlers::InvokeRuntimeWidgetFunction(const TShare
 	if (FunctionName.IsEmpty())
 	{
 		return MCPError(TEXT("Provide functionName (parameterless UFUNCTION) or childName (button click)."));
+	}
+	if (FName(*FunctionName) == UEMCPWidgetInteractive::FCustomButtonClick::FunctionName)
+	{
+		const auto Click = UEMCPWidgetInteractive::FCustomButtonClick::Find(Found);
+		if (Click.IsSupported())
+		{
+			const bool bPressed = Click.Send(Found, true);
+			const bool bReleased = IsValid(Found) && Click.Send(Found, false);
+			if (!bPressed || !bReleased)
+			{
+				return MCPError(TEXT("The custom button did not process both press and release."));
+			}
+			auto Result = MCPSuccess();
+			Result->SetStringField(TEXT("widget"), WidgetName.IsEmpty() ? Found->GetName() : WidgetName);
+			Result->SetStringField(TEXT("invoked"), FunctionName);
+			return MCPResult(Result);
+		}
 	}
 	UFunction* Func = Found->FindFunction(FName(*FunctionName));
 	if (!Func)

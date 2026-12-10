@@ -8,6 +8,7 @@
 #include "UE_MCP_BridgeModule.h"
 #include "HandlerRegistry.h"
 #include "HandlerUtils.h"
+#include "MaterialEditingLibrary.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstance.h"
 #include "Materials/MaterialInstanceConstant.h"
@@ -215,6 +216,11 @@ TSharedPtr<FJsonValue> FMaterialHandlers::GetMaterialShaderStats(const TSharedPt
 
 	TSharedPtr<FJsonObject> Result = MCPSuccess();
 	Result->SetStringField(TEXT("assetPath"), AssetPath);
+
+	const FMaterialStatistics Statistics = UMaterialEditingLibrary::GetStatistics(Material);
+	Result->SetNumberField(TEXT("vertexShaderInstructions"), Statistics.NumVertexShaderInstructions);
+	Result->SetNumberField(TEXT("pixelShaderInstructions"), Statistics.NumPixelShaderInstructions);
+	Result->SetNumberField(TEXT("samplerCount"), Statistics.NumSamplers);
 
 	// Texture sampler usage - count texture-sample expressions directly.
 	int32 NumTextures = 0;

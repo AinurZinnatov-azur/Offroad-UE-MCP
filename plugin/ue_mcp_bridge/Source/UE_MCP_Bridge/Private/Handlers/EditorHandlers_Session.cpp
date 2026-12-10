@@ -422,13 +422,26 @@ TSharedPtr<FJsonValue> FEditorHandlers::PieSessionPoll(const TSharedPtr<FJsonObj
 	// Input outcomes: small, so always returned whole.
 	TArray<TSharedPtr<FJsonValue>> InputsJson;
 	int32 FiredCount = 0;
-	for (const UEMCPPieSession::FScriptedInput& Input : Session->Inputs)
+	for (int32 Index = 0; Index < Session->Inputs.Num(); ++Index)
 	{
+		const UEMCPPieSession::FScriptedInput& Input = Session->Inputs[Index];
 		if (Input.bReleasePhase)
 		{
-			continue; // an implementation detail of held keys
+			continue; // reported on the row of the press it belongs to
 		}
 		TSharedPtr<FJsonObject> Row = MakeShared<FJsonObject>();
+
+		// A held key's release entry directly follows its press on the timeline.
+		const UEMCPPieSession::FScriptedInput* Release = Session->Inputs.IsValidIndex(Index + 1) && Session->Inputs[Index + 1].bReleasePhase
+			? &Session->Inputs[Index + 1] : nullptr;
+		if (Release)
+		{
+			Row->SetBoolField(TEXT("released"), Release->bKeyReleased);
+			if (!Release->Outcome.IsEmpty())
+			{
+				Row->SetStringField(TEXT("releaseOutcome"), Release->Outcome);
+			}
+		}
 		Row->SetNumberField(TEXT("atSeconds"), Input.AtSeconds);
 		Row->SetStringField(TEXT("target"), Input.bIsAction
 			? (Input.Action.IsValid() ? Input.Action->GetName() : TEXT("<unloaded action>"))

@@ -31,9 +31,58 @@
 #include "Components/Widget.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
+#include "UObject/StructOnScope.h"
+#include "UObject/UnrealType.h"
 
 namespace UEMCPWidgetInteractive
 {
+	// Custom Blueprint buttons can implement this press/release contract without a UButton.
+	struct FCustomButtonClick
+	{
+		static inline const FName FunctionName{TEXT("SetIsDown")};
+
+		UFunction* Function = nullptr;
+		const FBoolProperty* NewValue = nullptr;
+		const FBoolProperty* GenerateEvent = nullptr;
+		const FIntProperty* PointerIndex = nullptr;
+		const FBoolProperty* Processed = nullptr;
+
+		static FCustomButtonClick Find(const UUserWidget* Widget)
+		{
+			FCustomButtonClick Click;
+			UFunction* Function = Widget->FindFunction(FunctionName);
+			if (Function && Function->NumParms == 4)
+			{
+				Click.Function = Function;
+				Click.NewValue = FindFProperty<FBoolProperty>(Function, TEXT("NewValue"));
+				Click.GenerateEvent = FindFProperty<FBoolProperty>(Function, TEXT("GenerateEvent"));
+				Click.PointerIndex = FindFProperty<FIntProperty>(Function, TEXT("PointerIndex"));
+				Click.Processed = FindFProperty<FBoolProperty>(Function, TEXT("Processed"));
+			}
+			return Click;
+		}
+
+		bool IsSupported() const
+		{
+			return NewValue && GenerateEvent && PointerIndex && Processed
+				&& NewValue->HasAnyPropertyFlags(CPF_Parm) && !NewValue->HasAnyPropertyFlags(CPF_OutParm)
+				&& GenerateEvent->HasAnyPropertyFlags(CPF_Parm) && !GenerateEvent->HasAnyPropertyFlags(CPF_OutParm)
+				&& PointerIndex->HasAnyPropertyFlags(CPF_Parm) && !PointerIndex->HasAnyPropertyFlags(CPF_OutParm)
+				&& Processed->HasAllPropertyFlags(CPF_Parm | CPF_OutParm);
+		}
+
+		bool Send(UUserWidget* Widget, bool bDown) const
+		{
+			FStructOnScope Parameters(Function);
+			uint8* Memory = Parameters.GetStructMemory();
+			NewValue->SetPropertyValue_InContainer(Memory, bDown);
+			GenerateEvent->SetPropertyValue_InContainer(Memory, true);
+			PointerIndex->SetPropertyValue_InContainer(Memory, 0);
+			Widget->ProcessEvent(Function, Memory);
+			return Processed->GetPropertyValue_InContainer(Memory);
+		}
+	};
+
 	/** One clickable widget, together with the UserWidget a press recipe addresses. */
 	struct FInteractiveHit
 	{
@@ -145,18 +194,28 @@ namespace UEMCPWidgetInteractive
 	 *  two are gathered. Skips anything off screen, nested UserWidget
 	 *  subtrees (their texts label the nested widget's own rows), and other
 	 *  interactive widgets than OwnerRow (their texts label those rows). */
-	inline void CollectSubtreeTexts(const UWidget* Start, int32 Depth, const UWidget* OwnerRow, TArray<FString>& Out)
+	inline void CollectSubtreeTexts(const UWidget* Start, int32 Depth, const UWidget* OwnerRow, TArray<FString>& Out,
+		bool bReadNestedLabels = false)
 	{
 		if (!Start || Depth < 0 || Out.Num() >= 2) return;
+		if (const UUserWidget* Nested = Cast<UUserWidget>(Start))
+		{
+			if ((Start == OwnerRow || (bReadNestedLabels && !FCustomButtonClick::Find(Nested).IsSupported()))
+				&& Nested->WidgetTree)
+			{
+				CollectSubtreeTexts(Nested->WidgetTree->RootWidget, Depth - 1, OwnerRow, Out, true);
+			}
+			return;
+		}
 		AppendWidgetText(Start, Out);
 		const UPanelWidget* Panel = Cast<UPanelWidget>(Start);
 		if (!Panel || Depth == 0) return;
 		for (int32 Index = 0; Index < Panel->GetChildrenCount() && Out.Num() < 2; ++Index)
 		{
 			const UWidget* Child = Panel->GetChildAt(Index);
-			if (!Child || !IsSelfVisible(Child) || Cast<UUserWidget>(Child)) continue;
+			if (!IsSelfVisible(Child)) continue;
 			if (Child != OwnerRow && IsInteractiveClass(Child)) continue;
-			CollectSubtreeTexts(Child, Depth - 1, OwnerRow, Out);
+			CollectSubtreeTexts(Child, Depth - 1, OwnerRow, Out, bReadNestedLabels);
 		}
 	}
 
@@ -166,7 +225,7 @@ namespace UEMCPWidgetInteractive
 	inline FString NearestLabelText(const UWidget* Widget)
 	{
 		TArray<FString> Texts;
-		CollectSubtreeTexts(Widget, 4, Widget, Texts);
+		CollectSubtreeTexts(Widget, Cast<UUserWidget>(Widget) ? 8 : 4, Widget, Texts);
 		if (Texts.Num() == 0)
 		{
 			if (const UWidget* Parent = Widget ? Widget->GetParent() : nullptr)
@@ -188,12 +247,23 @@ namespace UEMCPWidgetInteractive
 	 *  Hit: the owning UserWidget by name, the child by name, and the child's
 	 *  current state as `value` where the simulation expects one (slider and
 	 *  spin box position, text entry content, selected combo option). */
-	inline TSharedPtr<FJsonObject> BuildRecipe(const FInteractiveHit& Hit)
+	inline TSharedPtr<FJsonObject> BuildRecipe(const FInteractiveHit& Hit, int32 PIEInstance)
 	{
 		TSharedPtr<FJsonObject> Recipe = MakeShared<FJsonObject>();
 		Recipe->SetStringField(TEXT("action"), TEXT("invoke_runtime_function"));
 		Recipe->SetStringField(TEXT("widgetName"), Hit.Owner ? Hit.Owner->GetName() : FString());
-		Recipe->SetStringField(TEXT("childName"), Hit.Widget->GetName());
+		if (Hit.Widget == Hit.Owner)
+		{
+			Recipe->SetStringField(TEXT("functionName"), FCustomButtonClick::FunctionName.ToString());
+		}
+		else
+		{
+			Recipe->SetStringField(TEXT("childName"), Hit.Widget->GetName());
+		}
+		if (PIEInstance != INDEX_NONE)
+		{
+			Recipe->SetNumberField(TEXT("pieInstance"), PIEInstance);
+		}
 
 		TSharedPtr<FJsonValue> Value;
 		if (const USlider* Slider = Cast<USlider>(Hit.Widget))
@@ -245,10 +315,23 @@ namespace UEMCPWidgetInteractive
 			FString Escaped = Text.Replace(TEXT("\\"), TEXT("\\\\")).Replace(TEXT("\""), TEXT("\\\""));
 			return FString::Printf(TEXT("\"%s\""), *Escaped);
 		};
-		FString Call = FString::Printf(TEXT("widget(action=%s, widgetName=%s, childName=%s"),
+		FString Call = FString::Printf(TEXT("widget(action=%s, widgetName=%s"),
 			*Quoted(Recipe->GetStringField(TEXT("action"))),
-			*Quoted(Recipe->GetStringField(TEXT("widgetName"))),
-			*Quoted(Recipe->GetStringField(TEXT("childName"))));
+			*Quoted(Recipe->GetStringField(TEXT("widgetName"))));
+		FString Field;
+		if (Recipe->TryGetStringField(TEXT("childName"), Field))
+		{
+			Call += FString::Printf(TEXT(", childName=%s"), *Quoted(Field));
+		}
+		if (Recipe->TryGetStringField(TEXT("functionName"), Field))
+		{
+			Call += FString::Printf(TEXT(", functionName=%s"), *Quoted(Field));
+		}
+		int32 PIEInstance = INDEX_NONE;
+		if (Recipe->TryGetNumberField(TEXT("pieInstance"), PIEInstance))
+		{
+			Call += FString::Printf(TEXT(", pieInstance=%d"), PIEInstance);
+		}
 		if (const TSharedPtr<FJsonValue>* Value = Recipe->Values.Find(TEXT("value")))
 		{
 			if ((*Value)->Type == EJson::Number)
@@ -264,7 +347,7 @@ namespace UEMCPWidgetInteractive
 		return Call;
 	}
 
-	inline TSharedPtr<FJsonObject> SerializeInteractiveHit(const FInteractiveHit& Hit)
+	inline TSharedPtr<FJsonObject> SerializeInteractiveHit(const FInteractiveHit& Hit, int32 PIEInstance = INDEX_NONE)
 	{
 		TSharedPtr<FJsonObject> Row = MakeShared<FJsonObject>();
 		Row->SetStringField(TEXT("path"), Hit.Widget->GetPathName());
@@ -277,7 +360,7 @@ namespace UEMCPWidgetInteractive
 			Row->SetStringField(TEXT("text"), Text);
 		}
 		Row->SetBoolField(TEXT("enabled"), Hit.Widget->GetIsEnabled());
-		const TSharedPtr<FJsonObject> Recipe = BuildRecipe(Hit);
+		const TSharedPtr<FJsonObject> Recipe = BuildRecipe(Hit, PIEInstance);
 		Row->SetObjectField(TEXT("recipe"), Recipe);
 		Row->SetStringField(TEXT("recipeCall"), RenderRecipeCall(Recipe));
 		return Row;
@@ -289,7 +372,12 @@ namespace UEMCPWidgetInteractive
 	 *  recipe addresses the UserWidget that actually contains the child. */
 	inline void CollectInteractiveWidgets(UUserWidget* Owner, TArray<FInteractiveHit>& Out)
 	{
-		if (!IsValid(Owner) || !IsChainVisible(Owner) || !Owner->WidgetTree) return;
+		if (!IsValid(Owner) || !IsChainVisible(Owner)) return;
+		if (FCustomButtonClick::Find(Owner).IsSupported())
+		{
+			Out.Add({ Owner, Owner });
+		}
+		if (!Owner->WidgetTree) return;
 		const UWidget* Root = Owner->WidgetTree->RootWidget;
 		if (!Root) return;
 

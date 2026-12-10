@@ -46,6 +46,13 @@ const NON_ASSET_ACTIONS = [
 ];
 
 describe("widget category parameter contract", () => {
+  it("forwards the PIE instance in a runtime click recipe", async () => {
+    const params = await sent({
+      action: "invoke_runtime_function", widgetName: "Example", childName: "Button", pieInstance: 2,
+    });
+    expect(params.pieInstance).toBe(2);
+  });
+
   it("classifies every action, so a new one cannot skip the contract", () => {
     const classified = new Set([...ASSET_ACTIONS, ...NON_ASSET_ACTIONS]);
     const declared = Object.keys(widgetTool.actions);

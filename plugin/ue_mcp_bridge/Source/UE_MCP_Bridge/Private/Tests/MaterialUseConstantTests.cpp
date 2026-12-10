@@ -91,6 +91,17 @@ bool FMaterialConnectToPropertyClearsUseConstantTest::RunTest(const FString& Par
 
 	const FString MaterialPath = Material->GetPathName();
 
+	TSharedPtr<FJsonObject> StatsRequest = MakeShared<FJsonObject>();
+	StatsRequest->SetStringField(TEXT("assetPath"), MaterialPath);
+	const TSharedPtr<FJsonValue> StatsResponse =
+		Registry.ExecuteHandler(TEXT("get_material_shader_stats"), StatsRequest);
+	if (TestTrue(TEXT("shader stats return an object"), StatsResponse.IsValid() && StatsResponse->Type == EJson::Object))
+	{
+		const TSharedPtr<FJsonObject> Stats = StatsResponse->AsObject();
+		TestTrue(TEXT("vertex shader instruction count is present"), Stats->HasTypedField<EJson::Number>(TEXT("vertexShaderInstructions")));
+		TestTrue(TEXT("pixel shader instruction count is present"), Stats->HasTypedField<EJson::Number>(TEXT("pixelShaderInstructions")));
+	}
+
 	auto RunConnect = [this, &Registry, &MaterialPath]() -> TSharedPtr<FJsonObject>
 	{
 		TSharedPtr<FJsonObject> Request = MakeShared<FJsonObject>();

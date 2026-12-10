@@ -19,6 +19,8 @@
 
 #include "Handlers/EditorHandlers.h"
 #include "Handlers/PIESessionHelpers_Internal.h"
+#include "GameFramework/PlayerInput.h"
+#include "Engine/LocalPlayer.h"
 #include "HandlerRegistry.h"
 #include "MaterialTestFixture.h"
 #include "Misc/AutomationTest.h"
@@ -629,6 +631,51 @@ bool FPIESessionManagerStopTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPIESessionHeldKeyTimeoutTest,
+	"UE.MCP.PIE.Session.Manager.HeldKeyTimeout",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPIESessionHeldKeyTimeoutTest::RunTest(const FString& Parameters)
+{
+	FFixturePieWorld Ready(/*bBegunPlay=*/true);
+	if (!TestNotNull(TEXT("PIE fixture world"), Ready.World))
+	{
+		return false;
+	}
+	APlayerController* Controller = NewObject<APlayerController>(Ready.World->PersistentLevel);
+	Ready.World->PersistentLevel->OwningWorld = Ready.World;
+	ULocalPlayer* LocalPlayer = NewObject<ULocalPlayer>(GEngine);
+	LocalPlayer->SetControllerId(0);
+	Controller->Player = LocalPlayer;
+	Controller->PlayerInput = NewObject<UPlayerInput>(Controller);
+	Ready.World->AddController(Controller);
+
+	UEMCPPieSession::FPieSession Session;
+	Session.MaxSeconds = 1.0;
+	UEMCPPieSession::FScriptedInput Press;
+	Press.Key = EKeys::W;
+	Press.HoldSeconds = 3.0;
+	UEMCPPieSession::FScriptedInput Release = Press;
+	Release.bReleasePhase = true;
+	Release.AtSeconds = 3.0;
+	Session.Inputs = { Press, Release };
+
+	UEMCPPieSession::AdvanceSession(Session, Ready.World, 0.5f);
+	const FKeyState* KeyState = Controller->PlayerInput->GetKeyState(EKeys::W);
+	if (!TestNotNull(TEXT("held key reached the PIE player input"), KeyState))
+	{
+		return false;
+	}
+	TestEqual(TEXT("press delivered once"), KeyState->EventAccumulator[IE_Pressed].Num(), 1);
+	TestEqual(TEXT("press remains held before timeout"), KeyState->EventAccumulator[IE_Released].Num(), 0);
+
+	UEMCPPieSession::AdvanceSession(Session, Ready.World, 0.6f);
+	TestTrue(TEXT("session finishes at timeout"), Session.State == UEMCPPieSession::EPieSessionState::Finished);
+	TestEqual(TEXT("timeout releases the key in the still-live PIE world"), KeyState->EventAccumulator[IE_Released].Num(), 1);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FPIESessionManagerPieEndTest,
 	"UE.MCP.PIE.Session.Manager.PieEnd",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -815,6 +862,51 @@ bool FPIESessionManagerLogCaptureTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("timestamps are relative to the capture start"),
 			Lines[0].AtSeconds >= 0.0 && Lines[0].AtSeconds < 60.0);
 	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPIESessionPollHeldKeyReleaseTest,
+	"UE.MCP.PIE.Session.Poll.HeldKeyRelease",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPIESessionPollHeldKeyReleaseTest::RunTest(const FString& Parameters)
+{
+	FClearPieSessionStateScope Scope;
+	FMCPHandlerRegistry Registry;
+	FEditorHandlers::RegisterHandlers(Registry);
+
+	UEMCPPieSession::FScriptedInput Press;
+	Press.Key = EKeys::W;
+	Press.HoldSeconds = 3.0;
+	Press.bFired = true;
+	UEMCPPieSession::FScriptedInput Release = Press;
+	Release.bReleasePhase = true;
+	Release.AtSeconds = 3.0;
+	Release.bKeyReleased = true;
+	Release.Outcome = TEXT("released");
+	UEMCPPieSession::FPieSession Config;
+	Config.Inputs = { Press, Release };
+	const TSharedPtr<UEMCPPieSession::FPieSession> Session =
+		UEMCPPieSession::FPieSessionManager::Get().AddSession(MoveTemp(Config));
+
+	TSharedPtr<FJsonObject> Request = MakeShared<FJsonObject>();
+	Request->SetStringField(TEXT("sessionId"), Session->Id);
+	const TSharedPtr<FJsonObject> Response = MaterialTestActions::RunAction(this, Registry, TEXT("pie_session_poll"), Request);
+	const TArray<TSharedPtr<FJsonValue>>* Inputs = nullptr;
+	if (!TestTrue(TEXT("poll returns inputs"), Response && Response->TryGetArrayField(TEXT("inputs"), Inputs) && Inputs))
+	{
+		return false;
+	}
+
+	TestEqual(TEXT("the release entry folds into its press row"), Inputs->Num(), 1);
+	const TSharedPtr<FJsonObject> Row = (*Inputs)[0]->AsObject();
+	bool bReleased = false;
+	TestTrue(TEXT("held key row reports released"), Row->TryGetBoolField(TEXT("released"), bReleased) && bReleased);
+	FString ReleaseOutcome;
+	Row->TryGetStringField(TEXT("releaseOutcome"), ReleaseOutcome);
+	TestEqual(TEXT("held key row carries the release outcome"), ReleaseOutcome, FString(TEXT("released")));
 
 	return true;
 }

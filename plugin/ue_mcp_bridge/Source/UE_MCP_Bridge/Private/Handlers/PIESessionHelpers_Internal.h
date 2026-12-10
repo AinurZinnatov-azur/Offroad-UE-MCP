@@ -117,6 +117,8 @@ namespace UEMCPPieSession
 		double HoldSeconds = 0.0;
 		bool bReleasePhase = false; // fires IE_Released for a held key
 		bool bFired = false;
+		TWeakObjectPtr<APlayerController> PressController;
+		bool bKeyReleased = false;
 		FString Outcome;
 	};
 
@@ -322,6 +324,37 @@ namespace UEMCPPieSession
 		return Row;
 	}
 
+	inline void ReleaseScriptedKey(const FScriptedInput& Press, FScriptedInput& Release, const TCHAR* Outcome)
+	{
+		Release.bFired = true;
+		APlayerController* PC = Press.PressController.Get();
+		if (!PC || !PC->PlayerInput)
+		{
+			Release.Outcome = Press.PressController.IsStale()
+				? TEXT("the original player controller is gone")
+				: TEXT("the original player input is unavailable");
+			return;
+		}
+		// InputKey reports whether a binding consumed the event. An unbound
+		// key still updates the player's key state.
+		UEMCPPieInput::SendKeyEvent(PC, Release.Key, IE_Released, 0.0f);
+		Release.bKeyReleased = true;
+		Release.Outcome = Outcome;
+	}
+
+	inline void ReleasePendingKeys(FPieSession& Session, const TCHAR* Outcome)
+	{
+		for (int32 Index = 1; Index < Session.Inputs.Num(); ++Index)
+		{
+			FScriptedInput& Release = Session.Inputs[Index];
+			const FScriptedInput& Press = Session.Inputs[Index - 1];
+			if (Release.bReleasePhase && !Release.bFired && Press.PressController.IsValid())
+			{
+				ReleaseScriptedKey(Press, Release, Outcome);
+			}
+		}
+	}
+
 	/**
 	 * Advance one session by DeltaSeconds against World (null = the session's
 	 * world is gone this frame). Touches session state only - ending PIE and
@@ -390,20 +423,25 @@ namespace UEMCPPieSession
 		// Scripted input, in timeline order. An entry fires at most once:
 		// bFired is set even when the fire failed, so a missing player is
 		// reported per entry instead of retried every tick.
-		for (FScriptedInput& Input : Session.Inputs)
+		const double InputDeadline = FMath::Min(Session.Elapsed, Session.MaxSeconds);
+		for (int32 Index = 0; Index < Session.Inputs.Num(); ++Index)
 		{
-			if (Input.bFired || Input.AtSeconds > Session.Elapsed)
+			FScriptedInput& Input = Session.Inputs[Index];
+			if (Input.bFired || Input.AtSeconds > InputDeadline)
 			{
 				continue;
 			}
 			Input.bFired = true;
-			APlayerController* PC = UEMCPPieInput::ResolvePieController(World, 0);
 			if (Input.bReleasePhase)
 			{
-				Input.Outcome = (PC && UEMCPPieInput::SendKeyEvent(PC, Input.Key, IE_Released, 0.0f))
-					? TEXT("released") : TEXT("no player controller to release into");
+				// The handler inserts each release immediately after its press.
+				if (Index > 0)
+				{
+					ReleaseScriptedKey(Session.Inputs[Index - 1], Input, TEXT("released"));
+				}
 				continue;
 			}
+			APlayerController* PC = UEMCPPieInput::ResolvePieController(World, 0);
 			if (!PC)
 			{
 				Input.Outcome = TEXT("no player controller in the PIE session");
@@ -438,9 +476,15 @@ namespace UEMCPPieSession
 			}
 			else
 			{
+				if (!PC->PlayerInput)
+				{
+					Input.Outcome = TEXT("no player input in the PIE session");
+					continue;
+				}
 				UEMCPPieInput::SendKeyEvent(PC, Input.Key, IE_Pressed, 1.0f);
 				if (Input.HoldSeconds > 0.0)
 				{
+					Input.PressController = PC;
 					Input.Outcome = TEXT("pressed; release scheduled");
 				}
 				else
@@ -521,6 +565,7 @@ namespace UEMCPPieSession
 
 		if (Session.Elapsed >= Session.MaxSeconds)
 		{
+			ReleasePendingKeys(Session, TEXT("released by session timeout"));
 			Session.State = EPieSessionState::Finished;
 			Session.EndSeconds = Now;
 		}
@@ -589,7 +634,7 @@ namespace UEMCPPieSession
 			}
 			if (!Session->IsTerminal())
 			{
-				ReleasePendingKeys(*Session);
+				ReleasePendingKeys(*Session, TEXT("released by pie_session_stop"));
 				Session->State = EPieSessionState::Stopped;
 				Session->EndSeconds = FPlatformTime::Seconds();
 				Session->Reason = TEXT("stopped by pie_session_stop");
@@ -726,27 +771,6 @@ namespace UEMCPPieSession
 			}
 			bOwnsPie = false;
 			GEditor->RequestEndPlayMap();
-		}
-
-		// A held key whose release entry has not fired yet would stay down in
-		// a PIE that keeps running after the session stops.
-		void ReleasePendingKeys(FPieSession& Session)
-		{
-			UWorld* World = UEMCPPieInput::GetPieWorld(Session.PIEInstance);
-			APlayerController* PC = World ? UEMCPPieInput::ResolvePieController(World, 0) : nullptr;
-			if (!PC)
-			{
-				return;
-			}
-			for (FScriptedInput& Input : Session.Inputs)
-			{
-				if (Input.bReleasePhase && !Input.bFired)
-				{
-					Input.bFired = true;
-					UEMCPPieInput::SendKeyEvent(PC, Input.Key, IE_Released, 0.0f);
-					Input.Outcome = TEXT("released by pie_session_stop");
-				}
-			}
 		}
 
 		// Terminal sessions cap at MaxStoredSessions; the oldest by serial is

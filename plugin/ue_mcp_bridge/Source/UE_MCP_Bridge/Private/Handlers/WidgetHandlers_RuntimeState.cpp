@@ -292,17 +292,17 @@ TSharedPtr<FJsonValue> FWidgetHandlers::ListInteractiveWidgets(const TSharedPtr<
 	});
 
 	const int32 TotalCount = Hits.Num();
+	const int32 PIEInstance = WidgetRuntimeState::ResolvePIEInstance(World);
 	TArray<TSharedPtr<FJsonValue>> Widgets;
 	const int32 End = FMath::Clamp(Offset + MaxResults, 0, TotalCount);
 	for (int32 Index = Offset; Index < End; ++Index)
 	{
-		Widgets.Add(MakeShared<FJsonValueObject>(UEMCPWidgetInteractive::SerializeInteractiveHit(Hits[Index])));
+		Widgets.Add(MakeShared<FJsonValueObject>(UEMCPWidgetInteractive::SerializeInteractiveHit(Hits[Index], PIEInstance)));
 	}
 
 	auto Result = MCPSuccess();
 	Result->SetStringField(TEXT("worldName"), World->GetName());
 	Result->SetStringField(TEXT("netMode"), DescribePIENetMode(World));
-	const int32 PIEInstance = WidgetRuntimeState::ResolvePIEInstance(World);
 	if (PIEInstance != INDEX_NONE) Result->SetNumberField(TEXT("pieInstance"), PIEInstance);
 	Result->SetArrayField(TEXT("widgets"), Widgets);
 	Result->SetNumberField(TEXT("interactiveCount"), TotalCount);
