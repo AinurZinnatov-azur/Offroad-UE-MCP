@@ -29,46 +29,13 @@
 
 namespace MeshLodTest
 {
-	// Everything a LOD write must leave untouched on a LOD it does not target.
-	struct FLod0Snapshot
-	{
-		int32 RenderVertices = 0;
-		int32 RenderTriangles = 0;
-		int32 RenderUvChannels = 0;
-		FMeshBuildSettings BuildSettings;
-		bool bNeverStream = false;
-		float ScreenSize = 0.0f;
-		bool bValid = false;
-	};
-
-	inline FLod0Snapshot SnapshotLod0(const UStaticMesh* Mesh)
-	{
-		FLod0Snapshot Snapshot;
-		if (!Mesh)
-		{
-			return Snapshot;
-		}
-		const FStaticMeshRenderData* RenderData = Mesh->GetRenderData();
-		if (!RenderData || RenderData->LODResources.Num() == 0 || Mesh->GetNumSourceModels() == 0)
-		{
-			return Snapshot;
-		}
-		const FStaticMeshLODResources& Lod = RenderData->LODResources[0];
-		Snapshot.RenderVertices = Lod.GetNumVertices();
-		Snapshot.RenderTriangles = Lod.GetNumTriangles();
-		Snapshot.RenderUvChannels = Lod.VertexBuffers.StaticMeshVertexBuffer.GetNumTexCoords();
-		Snapshot.BuildSettings = Mesh->GetSourceModel(0).BuildSettings;
-		Snapshot.bNeverStream = Mesh->NeverStream != 0;
-		Snapshot.ScreenSize = Mesh->GetSourceModel(0).ScreenSize.Default;
-		Snapshot.bValid = true;
-		return Snapshot;
-	}
-
 	// LOD0 counts, build settings and screen size must all read exactly as
-	// they did before the operation.
-	inline void AssertLod0Unchanged(FAutomationTestBase* Test, const FLod0Snapshot& Before, const UStaticMesh* Mesh, const FString& Context)
+	// they did before the operation. The snapshot struct itself and the
+	// attribute comparison live in MeshTestFixture.h - both the LOD and the
+	// geometry test files use them, and a unity blob must see one definition.
+	inline void AssertLod0Unchanged(FAutomationTestBase* Test, const MeshInspectFixture::FLod0Snapshot& Before, const UStaticMesh* Mesh, const FString& Context)
 	{
-		const FLod0Snapshot After = SnapshotLod0(Mesh);
+		const MeshInspectFixture::FLod0Snapshot After = MeshInspectFixture::SnapshotLod0(Mesh);
 		Test->TestTrue(FString::Printf(TEXT("%s: LOD0 snapshot taken both times"), *Context),
 			Before.bValid && After.bValid);
 		if (!Before.bValid || !After.bValid)
@@ -92,34 +59,6 @@ namespace MeshLodTest
 		TSharedPtr<FJsonObject> Request = MakeShared<FJsonObject>();
 		Request->SetStringField(TEXT("assetPath"), AssetPath);
 		return Request;
-	}
-
-	// Runs compare_meshes with compareAttributes=true and asserts the byte
-	// exact LOD0 vertex color / UV equality of Mesh against its pristine
-	// duplicate. Returns false (with the failure already recorded) so callers
-	// can bail out before drawing conclusions from a broken baseline.
-	inline bool AssertAttributesEqual(FAutomationTestBase* Test, FMCPHandlerRegistry& Registry,
-		UStaticMesh* Mesh, UStaticMesh* Reference, const FString& Context)
-	{
-		TSharedPtr<FJsonObject> Request = MakeShared<FJsonObject>();
-		Request->SetStringField(TEXT("assetPathA"), Mesh->GetPathName());
-		Request->SetStringField(TEXT("assetPathB"), Reference->GetPathName());
-		Request->SetBoolField(TEXT("compareAttributes"), true);
-		const TSharedPtr<FJsonObject> Response = MaterialTestActions::RunAction(
-			Test, Registry, TEXT("compare_meshes"), Request);
-		if (!Response)
-		{
-			return false;
-		}
-		Test->TestTrue(FString::Printf(TEXT("%s: attribute comparison succeeds"), *Context),
-			MaterialTestActions::SuccessFlag(Response));
-		Test->TestTrue(FString::Printf(TEXT("%s: LOD0 vertex colors are byte-identical"), *Context),
-			Response->GetBoolField(TEXT("vertexColorsEqual")));
-		Test->TestTrue(FString::Printf(TEXT("%s: LOD0 UVs are byte-identical"), *Context),
-			Response->GetBoolField(TEXT("uvsEqual")));
-		return MaterialTestActions::SuccessFlag(Response)
-			&& Response->GetBoolField(TEXT("vertexColorsEqual"))
-			&& Response->GetBoolField(TEXT("uvsEqual"));
 	}
 
 	// Triangle count of one LOD from a get_mesh_lods-style response body.
@@ -173,7 +112,7 @@ bool FMeshLodAutoGenerateTest::RunTest(const FString& Parameters)
 	FMCPHandlerRegistry Registry;
 	FAssetHandlers::RegisterHandlers(Registry);
 
-	const MeshLodTest::FLod0Snapshot Before = MeshLodTest::SnapshotLod0(Mesh);
+	const MeshInspectFixture::FLod0Snapshot Before = MeshInspectFixture::SnapshotLod0(Mesh);
 	TestTrue(TEXT("baseline snapshot valid"), Before.bValid);
 
 	// Validation failures, all before any mutation: too few LODs, too many,
@@ -236,7 +175,7 @@ bool FMeshLodAutoGenerateTest::RunTest(const FString& Parameters)
 		// byte-exact vertex color / UV comparison against the pristine
 		// duplicate taken before the operation.
 		MeshLodTest::AssertLod0Unchanged(this, Before, Mesh, TEXT("after generation"));
-		MeshLodTest::AssertAttributesEqual(this, Registry, Mesh, Reference, TEXT("after generation"));
+		MeshInspectFixture::AssertAttributesEqual(this, Registry, Mesh, Reference, TEXT("after generation"));
 	}
 	else
 	{
@@ -269,7 +208,7 @@ bool FMeshLodScreenSizesTest::RunTest(const FString& Parameters)
 	FMCPHandlerRegistry Registry;
 	FAssetHandlers::RegisterHandlers(Registry);
 
-	const MeshLodTest::FLod0Snapshot Before = MeshLodTest::SnapshotLod0(Mesh);
+	const MeshInspectFixture::FLod0Snapshot Before = MeshInspectFixture::SnapshotLod0(Mesh);
 	TestTrue(TEXT("baseline snapshot valid"), Before.bValid);
 
 	// Wrong count: one LOD, two values - rejected, mesh untouched.
@@ -313,7 +252,7 @@ bool FMeshLodScreenSizesTest::RunTest(const FString& Parameters)
 
 		// Geometry attributes are not part of a screen size write.
 		MeshLodTest::AssertLod0Unchanged(this, Before, Mesh, TEXT("after screen size write"));
-		MeshLodTest::AssertAttributesEqual(this, Registry, Mesh, Reference, TEXT("after screen size write"));
+		MeshInspectFixture::AssertAttributesEqual(this, Registry, Mesh, Reference, TEXT("after screen size write"));
 	}
 	else
 	{
@@ -350,7 +289,7 @@ bool FMeshLodCopyTest::RunTest(const FString& Parameters)
 	FMCPHandlerRegistry Registry;
 	FAssetHandlers::RegisterHandlers(Registry);
 
-	const MeshLodTest::FLod0Snapshot Before = MeshLodTest::SnapshotLod0(Target);
+	const MeshInspectFixture::FLod0Snapshot Before = MeshInspectFixture::SnapshotLod0(Target);
 	TestTrue(TEXT("baseline snapshot valid"), Before.bValid);
 	const int32 SourceLod0Tris = Source->GetRenderData() && Source->GetRenderData()->LODResources.Num() > 0
 		? Source->GetRenderData()->LODResources[0].GetNumTriangles() : -1;
@@ -391,7 +330,7 @@ bool FMeshLodCopyTest::RunTest(const FString& Parameters)
 
 		// The target's own LOD0 must not have moved.
 		MeshLodTest::AssertLod0Unchanged(this, Before, Target, TEXT("after copy"));
-		MeshLodTest::AssertAttributesEqual(this, Registry, Target, Reference, TEXT("after copy"));
+		MeshInspectFixture::AssertAttributesEqual(this, Registry, Target, Reference, TEXT("after copy"));
 	}
 	else
 	{

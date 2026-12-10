@@ -38,6 +38,7 @@
 #include "AI/Navigation/NavCollisionBase.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
+#include "ScopedTransaction.h"
 #include "MeshDescription.h"
 #include "MeshAttributes.h"
 #include "StaticMeshAttributes.h"
@@ -50,6 +51,10 @@
 #include "MeshDescriptionToDynamicMesh.h"
 #include "DynamicMeshToMeshDescription.h"
 #include "GeometryScript/MeshSimplifyFunctions.h"
+// Hole filling joins the simplifier as a local GeometryScript calculator on
+// transient UDynamicMeshes; the result travels back through the same commit
+// path, never CopyMeshToStaticMesh.
+#include "GeometryScript/MeshRepairFunctions.h"
 
 TSharedPtr<FJsonValue> FAssetHandlers::SetMeshMaterial(const TSharedPtr<FJsonObject>& Params)
 {
@@ -1654,6 +1659,277 @@ namespace MeshLodOps
 	}
 }
 
+// Shared plumbing for the geometry write actions (simplify_mesh,
+// fill_mesh_holes, mirror_mesh): description <-> dynamic mesh conversion with
+// the color gamma transforms disabled, LOD validation, and the vertex color
+// summary the write responses re-read after rebuilding.
+namespace MeshGeometryOps
+{
+	// Convert a cached mesh description into a dynamic mesh for a GeometryScript
+	// calculator run. bTransformVertexColorsLinearToSRGB defaults to true, and
+	// its partner (bTransformVtxColorsSRGBToLinear) defaults on the way back -
+	// the round trip is not float-exact, so painted vertex colors would shift
+	// values on every pass through the calculator. Both transforms stay off so
+	// colors travel raw and byte-exact. Tangents ride along when the
+	// description carries a valid tangent stream; the converter falls back to
+	// recomputed overlays otherwise.
+	void ConvertDescriptionToDynamic(const FMeshDescription* Source, FDynamicMesh3& OutMesh)
+	{
+		FMeshDescriptionToDynamicMesh Converter;
+		Converter.bTransformVertexColorsLinearToSRGB = false;
+		Converter.Convert(Source, OutMesh, /*bCopyTangents*/ true);
+	}
+
+	// Convert a calculator result back into a description laid out like a
+	// static mesh one (the standard attribute set registered first - a bare
+	// FMeshDescription has no attribute lists to write into), with the return
+	// gamma transform off for the same byte-exactness reason as above.
+	void ConvertDynamicToDescription(const FDynamicMesh3& Mesh, FMeshDescription& OutDescription)
+	{
+		FConversionToMeshDescriptionOptions ConversionOptions;
+		ConversionOptions.bTransformVtxColorsSRGBToLinear = false;
+		FStaticMeshAttributes(OutDescription).Register();
+		FDynamicMeshToMeshDescription Converter(ConversionOptions);
+		Converter.Convert(&Mesh, OutDescription, /*bCopyTangents*/ true);
+	}
+
+	// Shared LOD validation for the geometry writes: the LOD index must point
+	// at an existing source model whose cached description is present. Returns
+	// an error value when the request cannot proceed, nullptr when
+	// OutDescription was resolved. The source-model count is checked before
+	// GetMeshDescription so an out-of-range index never reaches it.
+	TSharedPtr<FJsonValue> ResolveLodDescription(UStaticMesh* Mesh, int32 LodIndex, FMeshDescription*& OutDescription)
+	{
+		if (LodIndex < 0 || LodIndex >= Mesh->GetNumSourceModels())
+		{
+			return MCPError(FString::Printf(TEXT("Invalid LOD index %d (mesh has %d source models)"), LodIndex, Mesh->GetNumSourceModels()));
+		}
+		OutDescription = Mesh->GetMeshDescription(LodIndex);
+		if (!OutDescription || OutDescription->IsEmpty())
+		{
+			return MCPError(FString::Printf(TEXT("LOD %d has no cached mesh description to edit"), LodIndex));
+		}
+		return nullptr;
+	}
+
+	// Triangle count of a description (n-gons triangulate to vertices - 2
+	// triangles each), read straight from the polygons before anything runs.
+	int32 CountDescriptionTriangles(const FMeshDescription* MeshDesc)
+	{
+		int32 Count = 0;
+		for (const FPolygonID PolygonID : MeshDesc->Polygons().GetElementIDs())
+		{
+			Count += FMath::Max(0, MeshDesc->GetNumPolygonVertices(PolygonID) - 2);
+		}
+		return Count;
+	}
+
+	// Distinct vertex instance colors of a description, at exact float values -
+	// the palette a painted mesh ships with.
+	TArray<FVector4f> CollectDistinctVertexColors(FMeshDescription* MeshDesc)
+	{
+		TArray<FVector4f> Distinct;
+		FStaticMeshAttributes Attributes(*MeshDesc);
+		TVertexInstanceAttributesConstRef<FVector4f> Colors = Attributes.GetVertexInstanceColors();
+		if (!Colors.IsValid() || Colors.GetNumElements() == 0)
+		{
+			return Distinct;
+		}
+		for (const FVertexInstanceID InstanceID : MeshDesc->VertexInstances().GetElementIDs())
+		{
+			Distinct.Add(Colors[InstanceID]);
+		}
+
+		// Sort then drop neighbours: N log N, where AddUnique would be
+		// quadratic on a gradient-painted mesh with a unique color per vertex.
+		Distinct.Sort([](const FVector4f& A, const FVector4f& B)
+		{
+			if (A.X != B.X) return A.X < B.X;
+			if (A.Y != B.Y) return A.Y < B.Y;
+			if (A.Z != B.Z) return A.Z < B.Z;
+			return A.W < B.W;
+		});
+		int32 Kept = 0;
+		for (int32 Index = 0; Index < Distinct.Num(); ++Index)
+		{
+			if (Kept == 0 || Distinct[Index] != Distinct[Kept - 1])
+			{
+				Distinct[Kept++] = Distinct[Index];
+			}
+		}
+		Distinct.SetNum(Kept);
+		return Distinct;
+	}
+
+	// The AttributeAware simplifier treats vertex colors as a continuous
+	// channel: collapsing an edge lerps the surviving instance's color between
+	// its endpoints' values, drifting off the palette the mesh was painted
+	// with. Painted meshes are held to a stricter invariant - every color
+	// stays an authored value - so after a reduction each remaining instance
+	// snaps back to the nearest original color (squared distance over all four
+	// channels). Unpainted meshes have no palette and are left alone, and so
+	// are meshes with more than MaxSnapPaletteSize distinct colors: those are
+	// gradients rather than masks, where snapping only posterizes and the
+	// nearest-color search would cost instances x palette. Returns whether it
+	// snapped.
+	constexpr int32 MaxSnapPaletteSize = 256;
+
+	bool SnapColorsToPalette(FMeshDescription* MeshDesc, const TArray<FVector4f>& Palette)
+	{
+		if (Palette.Num() == 0 || Palette.Num() > MaxSnapPaletteSize)
+		{
+			return false;
+		}
+		FStaticMeshAttributes Attributes(*MeshDesc);
+		TVertexInstanceAttributesRef<FVector4f> Colors = Attributes.GetVertexInstanceColors();
+		if (!Colors.IsValid() || Colors.GetNumElements() == 0)
+		{
+			return false;
+		}
+		for (const FVertexInstanceID InstanceID : MeshDesc->VertexInstances().GetElementIDs())
+		{
+			const FVector4f Current = Colors[InstanceID];
+			const FVector4f* Best = &Palette[0];
+			const FVector4f BestDelta = Current - *Best;
+			float BestDistance = BestDelta.X * BestDelta.X + BestDelta.Y * BestDelta.Y + BestDelta.Z * BestDelta.Z + BestDelta.W * BestDelta.W;
+			for (int32 Candidate = 1; Candidate < Palette.Num(); ++Candidate)
+			{
+				const FVector4f Delta = Current - Palette[Candidate];
+				const float Distance = Delta.X * Delta.X + Delta.Y * Delta.Y + Delta.Z * Delta.Z + Delta.W * Delta.W;
+				if (Distance < BestDistance)
+				{
+					BestDistance = Distance;
+					Best = &Palette[Candidate];
+				}
+			}
+			Colors[InstanceID] = *Best;
+		}
+		return true;
+	}
+
+	// Boundary edges are used by exactly one polygon - an open perimeter.
+	// Counted by walking each polygon's contour and tallying vertex pairs;
+	// zero boundary edges means the mesh is closed and hole filling would be
+	// a no-op.
+	int32 CountBoundaryEdges(const FMeshDescription* MeshDesc)
+	{
+		TMap<uint64, int32> EdgeUseCounts;
+		for (const FPolygonID PolygonID : MeshDesc->Polygons().GetElementIDs())
+		{
+			TArray<FVertexInstanceID> Contour;
+			MeshDesc->GetPolygonVertexInstances(PolygonID, Contour);
+			const int32 ContourLength = Contour.Num();
+			for (int32 i = 0; i < ContourLength; ++i)
+			{
+				const uint32 A = static_cast<uint32>(MeshDesc->GetVertexInstanceVertex(Contour[i]).GetValue());
+				const uint32 B = static_cast<uint32>(MeshDesc->GetVertexInstanceVertex(Contour[(i + 1) % ContourLength]).GetValue());
+				const uint64 Key = (static_cast<uint64>(FMath::Min(A, B)) << 32) | FMath::Max(A, B);
+				++EdgeUseCounts.FindOrAdd(Key);
+			}
+		}
+		int32 BoundaryEdges = 0;
+		for (const TPair<uint64, int32>& Use : EdgeUseCounts)
+		{
+			if (Use.Value == 1)
+			{
+				++BoundaryEdges;
+			}
+		}
+		return BoundaryEdges;
+	}
+
+	// Per-channel vertex color statistics of one description, read from the
+	// description rather than the render-data color buffer: the build
+	// quantizes description colors to 8-bit sRGB and skips all-default
+	// streams, so only the description carries the exact float values the
+	// geometry invariants are defined over. A mesh without vertex colors
+	// reports hasVertexColors=false - that is a reported fact, not an error.
+	// An all-default (white) stream counts as absent, matching the engine
+	// builder's own rule for when to allocate a color buffer at all.
+	TSharedPtr<FJsonObject> CollectVertexColorSummary(FMeshDescription* MeshDesc)
+	{
+		auto Summary = MakeShared<FJsonObject>();
+
+		TArray<FVertexInstanceID> InstanceIDs;
+		for (const FVertexInstanceID InstanceID : MeshDesc->VertexInstances().GetElementIDs())
+		{
+			InstanceIDs.Add(InstanceID);
+		}
+		FStaticMeshAttributes Attributes(*MeshDesc);
+		// The attributes ref of an unregistered attribute is empty (IsValid
+		// false), so this covers meshes that never had a color stream as well
+		// as empty LODs.
+		TVertexInstanceAttributesConstRef<FVector4f> Colors = Attributes.GetVertexInstanceColors();
+		const bool bHasColorAttribute = Colors.IsValid() && Colors.GetNumElements() > 0 && InstanceIDs.Num() > 0;
+		if (!bHasColorAttribute)
+		{
+			Summary->SetBoolField(TEXT("hasVertexColors"), false);
+			Summary->SetNumberField(TEXT("vertexInstances"), 0);
+			return Summary;
+		}
+
+		constexpr int32 HistogramBuckets = 16;
+		const FVector4f DefaultColor(1.0f, 1.0f, 1.0f, 1.0f);
+
+		struct FChannelStats
+		{
+			float Min = FLT_MAX;
+			float Max = -FLT_MAX;
+			double Sum = 0.0;
+			int32 Buckets[HistogramBuckets] = {};
+		};
+		FChannelStats Stats[4];
+		bool bAnyNonDefault = false;
+		for (const FVertexInstanceID InstanceID : InstanceIDs)
+		{
+			const FVector4f Color = Colors[InstanceID];
+			const float Components[4] = { Color.X, Color.Y, Color.Z, Color.W };
+			for (int32 Channel = 0; Channel < 4; ++Channel)
+			{
+				FChannelStats& Stat = Stats[Channel];
+				Stat.Min = FMath::Min(Stat.Min, Components[Channel]);
+				Stat.Max = FMath::Max(Stat.Max, Components[Channel]);
+				Stat.Sum += Components[Channel];
+				// Values outside [0,1] clamp into the edge buckets; min and max
+				// stay raw so the caller still sees the real range.
+				++Stat.Buckets[FMath::Clamp(FMath::FloorToInt32(Components[Channel] * HistogramBuckets), 0, HistogramBuckets - 1)];
+			}
+			bAnyNonDefault = bAnyNonDefault || Color != DefaultColor;
+		}
+
+		if (!bAnyNonDefault)
+		{
+			Summary->SetBoolField(TEXT("hasVertexColors"), false);
+			Summary->SetNumberField(TEXT("vertexInstances"), 0);
+			return Summary;
+		}
+
+		const TCHAR* ChannelNames[4] = { TEXT("r"), TEXT("g"), TEXT("b"), TEXT("a") };
+		auto Channels = MakeShared<FJsonObject>();
+		for (int32 Channel = 0; Channel < 4; ++Channel)
+		{
+			const FChannelStats& Stat = Stats[Channel];
+			auto ChannelObj = MakeShared<FJsonObject>();
+			ChannelObj->SetNumberField(TEXT("min"), Stat.Min);
+			ChannelObj->SetNumberField(TEXT("max"), Stat.Max);
+			ChannelObj->SetNumberField(TEXT("mean"), Stat.Sum / InstanceIDs.Num());
+			TArray<TSharedPtr<FJsonValue>> Histogram;
+			Histogram.Reserve(HistogramBuckets);
+			for (int32 Bucket = 0; Bucket < HistogramBuckets; ++Bucket)
+			{
+				Histogram.Add(MakeShared<FJsonValueNumber>(static_cast<double>(Stat.Buckets[Bucket])));
+			}
+			ChannelObj->SetArrayField(TEXT("histogram"), Histogram);
+			Channels->SetObjectField(ChannelNames[Channel], ChannelObj);
+		}
+
+		Summary->SetBoolField(TEXT("hasVertexColors"), true);
+		Summary->SetNumberField(TEXT("vertexInstances"), InstanceIDs.Num());
+		Summary->SetObjectField(TEXT("channels"), Channels);
+		return Summary;
+	}
+}
+
 // Per-LOD triangle/vertex/section counts plus the LOD switching screen size,
 // so a caller can plan LOD work without opening the mesh editor.
 TSharedPtr<FJsonValue> FAssetHandlers::GetMeshLods(const TSharedPtr<FJsonObject>& Params)
@@ -2248,14 +2524,10 @@ TSharedPtr<FJsonValue> FAssetHandlers::CompareMeshes(const TSharedPtr<FJsonObjec
 	return MCPResult(Result);
 }
 
-// Per-channel vertex color statistics of one LOD, read from the mesh
-// description rather than the render-data color buffer: the build quantizes
-// description colors to 8-bit sRGB and skips all-default streams, so only the
-// description carries the exact float values the LOD0 invariant is defined
-// over. A mesh without vertex colors reports hasVertexColors=false - that is
-// a reported fact, not an error. An all-default (white) stream counts as
-// absent, matching the engine builder's own rule for when to allocate a color
-// buffer at all.
+// Per-channel vertex color statistics of one LOD. The stats themselves live
+// in MeshGeometryOps::CollectVertexColorSummary, which the geometry write
+// actions re-run in their responses, so the read action and the write
+// responses report exactly the same numbers.
 TSharedPtr<FJsonValue> FAssetHandlers::GetMeshVertexColors(const TSharedPtr<FJsonObject>& Params)
 {
 	FString AssetPath;
@@ -2272,83 +2544,11 @@ TSharedPtr<FJsonValue> FAssetHandlers::GetMeshVertexColors(const TSharedPtr<FJso
 	auto Result = MCPSuccess();
 	Result->SetStringField(TEXT("assetPath"), AssetPath);
 	Result->SetNumberField(TEXT("lod"), LodIndex);
-
-	TArray<FVertexInstanceID> InstanceIDs;
-	for (const FVertexInstanceID InstanceID : MeshDesc->VertexInstances().GetElementIDs())
+	const TSharedPtr<FJsonObject> Summary = MeshGeometryOps::CollectVertexColorSummary(MeshDesc);
+	for (const TPair<FString, TSharedPtr<FJsonValue>>& Field : Summary->Values)
 	{
-		InstanceIDs.Add(InstanceID);
+		Result->SetField(Field.Key, Field.Value);
 	}
-	FStaticMeshAttributes Attributes(*MeshDesc);
-	// The attributes ref of an unregistered attribute is empty (IsValid
-	// false), so this covers meshes that never had a color stream as well as
-	// empty LODs.
-	TVertexInstanceAttributesConstRef<FVector4f> Colors = Attributes.GetVertexInstanceColors();
-	const bool bHasColorAttribute = Colors.IsValid() && Colors.GetNumElements() > 0 && InstanceIDs.Num() > 0;
-	if (!bHasColorAttribute)
-	{
-		Result->SetBoolField(TEXT("hasVertexColors"), false);
-		Result->SetNumberField(TEXT("vertexInstances"), 0);
-		return MCPResult(Result);
-	}
-
-	constexpr int32 HistogramBuckets = 16;
-	const FVector4f DefaultColor(1.0f, 1.0f, 1.0f, 1.0f);
-
-	struct FChannelStats
-	{
-		float Min = FLT_MAX;
-		float Max = -FLT_MAX;
-		double Sum = 0.0;
-		int32 Buckets[HistogramBuckets] = {};
-	};
-	FChannelStats Stats[4];
-	bool bAnyNonDefault = false;
-	for (const FVertexInstanceID InstanceID : InstanceIDs)
-	{
-		const FVector4f Color = Colors[InstanceID];
-		const float Components[4] = { Color.X, Color.Y, Color.Z, Color.W };
-		for (int32 Channel = 0; Channel < 4; ++Channel)
-		{
-			FChannelStats& Stat = Stats[Channel];
-			Stat.Min = FMath::Min(Stat.Min, Components[Channel]);
-			Stat.Max = FMath::Max(Stat.Max, Components[Channel]);
-			Stat.Sum += Components[Channel];
-			// Values outside [0,1] clamp into the edge buckets; min and max
-			// stay raw so the caller still sees the real range.
-			++Stat.Buckets[FMath::Clamp(FMath::FloorToInt32(Components[Channel] * HistogramBuckets), 0, HistogramBuckets - 1)];
-		}
-		bAnyNonDefault = bAnyNonDefault || Color != DefaultColor;
-	}
-
-	if (!bAnyNonDefault)
-	{
-		Result->SetBoolField(TEXT("hasVertexColors"), false);
-		Result->SetNumberField(TEXT("vertexInstances"), 0);
-		return MCPResult(Result);
-	}
-
-	const TCHAR* ChannelNames[4] = { TEXT("r"), TEXT("g"), TEXT("b"), TEXT("a") };
-	auto Channels = MakeShared<FJsonObject>();
-	for (int32 Channel = 0; Channel < 4; ++Channel)
-	{
-		const FChannelStats& Stat = Stats[Channel];
-		auto ChannelObj = MakeShared<FJsonObject>();
-		ChannelObj->SetNumberField(TEXT("min"), Stat.Min);
-		ChannelObj->SetNumberField(TEXT("max"), Stat.Max);
-		ChannelObj->SetNumberField(TEXT("mean"), Stat.Sum / InstanceIDs.Num());
-		TArray<TSharedPtr<FJsonValue>> Histogram;
-		Histogram.Reserve(HistogramBuckets);
-		for (int32 Bucket = 0; Bucket < HistogramBuckets; ++Bucket)
-		{
-			Histogram.Add(MakeShared<FJsonValueNumber>(static_cast<double>(Stat.Buckets[Bucket])));
-		}
-		ChannelObj->SetArrayField(TEXT("histogram"), Histogram);
-		Channels->SetObjectField(ChannelNames[Channel], ChannelObj);
-	}
-
-	Result->SetBoolField(TEXT("hasVertexColors"), true);
-	Result->SetNumberField(TEXT("vertexInstances"), InstanceIDs.Num());
-	Result->SetObjectField(TEXT("channels"), Channels);
 	return MCPResult(Result);
 }
 
@@ -2594,6 +2794,7 @@ TSharedPtr<FJsonValue> FAssetHandlers::AutoGenerateLods(const TSharedPtr<FJsonOb
 	// single rebuild. PostEditChange builds every LOD from its committed
 	// description with the mesh's own per-LOD settings - LOD0's description
 	// and SourceModels[0].BuildSettings pass through untouched.
+	FScopedTransaction Transaction(NSLOCTEXT("UEMCPBridge", "MeshAutoGenerateLods", "Mesh: generate LODs"));
 	Mesh->Modify();
 	for (int32 GeneratedIndex = 0; GeneratedIndex < GeneratedDescriptions.Num(); ++GeneratedIndex)
 	{
@@ -2676,6 +2877,7 @@ TSharedPtr<FJsonValue> FAssetHandlers::SetLodScreenSizes(const TSharedPtr<FJsonO
 		Previous.Add(Mesh->GetSourceModel(i).ScreenSize.Default);
 	}
 
+	FScopedTransaction Transaction(NSLOCTEXT("UEMCPBridge", "MeshSetLodScreenSizes", "Mesh: set LOD screen sizes"));
 	Mesh->Modify();
 	Mesh->bAutoComputeLODScreenSize = false;
 	for (int32 i = 0; i < Sizes.Num(); ++i)
@@ -2755,6 +2957,7 @@ TSharedPtr<FJsonValue> FAssetHandlers::CopyLod(const TSharedPtr<FJsonObject>& Pa
 	const bool bOverwrite = TargetLodIndex < TargetLods;
 	const FStaticMeshSourceModel& SourceModel = Source->GetSourceModel(LodIndex);
 
+	FScopedTransaction Transaction(NSLOCTEXT("UEMCPBridge", "MeshCopyLod", "Mesh: copy LOD"));
 	Target->Modify();
 	while (Target->GetNumSourceModels() <= TargetLodIndex)
 	{
@@ -2841,5 +3044,272 @@ TSharedPtr<FJsonValue> FAssetHandlers::GetLodSectionSlots(const TSharedPtr<FJson
 	Result->SetStringField(TEXT("assetPath"), AssetPath);
 	Result->SetNumberField(TEXT("lodCount"), RenderData->LODResources.Num());
 	Result->SetArrayField(TEXT("lods"), LodsArray);
+	return MCPResult(Result);
+}
+
+// Geometry writes on a single LOD.
+//
+// All three follow the project's static mesh write path (the one
+// UStaticMeshEditorSubsystem uses): the LOD's cached description is read or
+// edited in place, the result lands back through CommitMeshDescription +
+// PostEditChange, and the rebuild runs with the mesh's own per-LOD build
+// settings. SourceModels[i].BuildSettings and NeverStream are never written
+// by these actions, and BuildFromMeshDescriptions is deliberately not used:
+// it rewrote every LOD0 vertex instance (the vertex split welded the color
+// stream from 1129 to 5571 instances), added a UV channel and forced
+// NeverStream.
+//
+// Each response re-reads the mesh after the rebuild - the render-data LOD
+// table plus the vertex color summary, the same numbers
+// get_mesh_vertex_colors reports - so a caller can check the invariants
+// without a second call.
+
+// simplify_mesh: reduce one LOD to a triangle budget with the GeometryScript
+// simplifier running on a local transient dynamic mesh. UV-seam splits and
+// seam collapses stay off, so UV island borders and the vertex instances
+// along them survive the reduction - a simplifier that crosses seams would
+// grow the seam vertex count and smear painted colors across island borders.
+// Exactly one of targetTriangles and targetPercent is accepted; a budget at
+// or above the current triangle count is rejected before anything mutates,
+// because simplify only reduces.
+TSharedPtr<FJsonValue> FAssetHandlers::SimplifyMesh(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (auto Err = RequireString(Params, TEXT("assetPath"), AssetPath)) return Err;
+	REQUIRE_ASSET(UStaticMesh, Mesh, AssetPath);
+
+	double TargetTrianglesRaw = 0.0;
+	const bool bHasTargetTriangles = Params->TryGetNumberField(TEXT("targetTriangles"), TargetTrianglesRaw);
+	double TargetPercentRaw = 0.0;
+	const bool bHasTargetPercent = Params->TryGetNumberField(TEXT("targetPercent"), TargetPercentRaw);
+	if (bHasTargetTriangles == bHasTargetPercent)
+	{
+		return MCPError(TEXT("Pass exactly one of targetTriangles or targetPercent"));
+	}
+
+	const int32 LodIndex = OptionalInt(Params, TEXT("lod"), 0);
+	FMeshDescription* MeshDesc = nullptr;
+	if (auto Err = MeshGeometryOps::ResolveLodDescription(Mesh, LodIndex, MeshDesc)) return Err;
+
+	const int32 CurrentTriangles = MeshGeometryOps::CountDescriptionTriangles(MeshDesc);
+	if (CurrentTriangles <= 0)
+	{
+		return MCPError(TEXT("LOD has no triangles to simplify"));
+	}
+
+	int32 TargetTriangles = 0;
+	if (bHasTargetTriangles)
+	{
+		if (TargetTrianglesRaw < 4.0)
+		{
+			return MCPError(FString::Printf(TEXT("targetTriangles must be at least 4 (got %.0f)"), TargetTrianglesRaw));
+		}
+		TargetTriangles = static_cast<int32>(TargetTrianglesRaw);
+	}
+	else
+	{
+		const double Percent = FMath::Clamp(TargetPercentRaw, 1.0, 100.0);
+		TargetTriangles = FMath::Max(4, FMath::RoundToInt32(static_cast<double>(CurrentTriangles) * Percent / 100.0));
+	}
+	if (TargetTriangles >= CurrentTriangles)
+	{
+		return MCPError(FString::Printf(TEXT("targetTriangles %d is at or above the LOD's current %d triangles; simplify only reduces"), TargetTriangles, CurrentTriangles));
+	}
+
+	// The palette is captured before the calculator runs: after the reduction
+	// every remaining vertex instance must still carry one of these exact
+	// colors, so interpolated survivors snap back to the nearest entry.
+	const TArray<FVector4f> ColorPalette = MeshGeometryOps::CollectDistinctVertexColors(MeshDesc);
+
+	UDynamicMesh* Working = NewObject<UDynamicMesh>(GetTransientPackage());
+	MeshGeometryOps::ConvertDescriptionToDynamic(MeshDesc, Working->GetMeshRef());
+
+	FGeometryScriptSimplifyMeshOptions SimplifyOptions;
+	SimplifyOptions.bAllowSeamSplits = false;
+	SimplifyOptions.bAllowSeamCollapse = false;
+	UGeometryScriptLibrary_MeshSimplifyFunctions::ApplySimplifyToTriangleCount(Working, TargetTriangles, SimplifyOptions);
+	const int32 ResultTriangles = Working->GetTriangleCount();
+
+	FMeshDescription Simplified;
+	MeshGeometryOps::ConvertDynamicToDescription(Working->GetMeshRef(), Simplified);
+	const bool bColorsSnapped = MeshGeometryOps::SnapColorsToPalette(&Simplified, ColorPalette);
+
+	FScopedTransaction Transaction(NSLOCTEXT("UEMCPBridge", "MeshSimplify", "Mesh: simplify"));
+	Mesh->Modify();
+	*MeshDesc = MoveTemp(Simplified);
+	Mesh->CommitMeshDescription(LodIndex);
+	Mesh->PostEditChange();
+	Mesh->MarkPackageDirty();
+
+	auto Result = MCPSuccess();
+	MCPSetUpdated(Result);
+	Result->SetStringField(TEXT("assetPath"), AssetPath);
+	Result->SetNumberField(TEXT("lod"), LodIndex);
+	Result->SetNumberField(TEXT("targetTriangles"), TargetTriangles);
+	Result->SetNumberField(TEXT("trianglesBefore"), CurrentTriangles);
+	Result->SetNumberField(TEXT("trianglesAfter"), ResultTriangles);
+	Result->SetBoolField(TEXT("colorsSnapped"), bColorsSnapped);
+	Result->SetObjectField(TEXT("vertexColors"), MeshGeometryOps::CollectVertexColorSummary(Mesh->GetMeshDescription(LodIndex)));
+	Result->SetArrayField(TEXT("lods"), MeshLodOps::CollectRenderLodEntries(Mesh));
+	return MCPResult(Result);
+}
+
+// fill_mesh_holes: close the open boundary loops of one LOD with the
+// GeometryScript repair filler running on a local transient dynamic mesh
+// (Automatic picks the fill method per hole; floating triangles are deleted
+// first because they only read as holes that cannot be filled). A closed
+// mesh is a reported no-op - holesFilled=0 and not a single byte rewritten,
+// which keeps the attribute streams bit-identical for hole-free input.
+TSharedPtr<FJsonValue> FAssetHandlers::FillMeshHoles(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (auto Err = RequireString(Params, TEXT("assetPath"), AssetPath)) return Err;
+	REQUIRE_ASSET(UStaticMesh, Mesh, AssetPath);
+
+	const int32 LodIndex = OptionalInt(Params, TEXT("lod"), 0);
+	FMeshDescription* MeshDesc = nullptr;
+	if (auto Err = MeshGeometryOps::ResolveLodDescription(Mesh, LodIndex, MeshDesc)) return Err;
+
+	auto MakeResult = [&](int32 Filled, int32 Failed) -> TSharedPtr<FJsonValue>
+	{
+		auto Result = MCPSuccess();
+		Result->SetStringField(TEXT("assetPath"), AssetPath);
+		Result->SetNumberField(TEXT("lod"), LodIndex);
+		Result->SetNumberField(TEXT("holesFilled"), Filled);
+		Result->SetNumberField(TEXT("failedHoleFills"), Failed);
+		Result->SetNumberField(TEXT("triangles"), MeshGeometryOps::CountDescriptionTriangles(Mesh->GetMeshDescription(LodIndex)));
+		Result->SetObjectField(TEXT("vertexColors"), MeshGeometryOps::CollectVertexColorSummary(Mesh->GetMeshDescription(LodIndex)));
+		Result->SetArrayField(TEXT("lods"), MeshLodOps::CollectRenderLodEntries(Mesh));
+		return MCPResult(Result);
+	};
+
+	if (MeshGeometryOps::CountBoundaryEdges(MeshDesc) == 0)
+	{
+		// Closed mesh: nothing to fill, so nothing is written and the
+		// response reports the unchanged mesh.
+		auto Result = MakeResult(0, 0);
+		Result->AsObject()->SetBoolField(TEXT("noop"), true);
+		return Result;
+	}
+
+	UDynamicMesh* Working = NewObject<UDynamicMesh>(GetTransientPackage());
+	MeshGeometryOps::ConvertDescriptionToDynamic(MeshDesc, Working->GetMeshRef());
+
+	FGeometryScriptFillHolesOptions FillOptions;
+	int32 NumFilled = 0;
+	int32 NumFailed = 0;
+	UGeometryScriptLibrary_MeshRepairFunctions::FillAllMeshHoles(Working, FillOptions, NumFilled, NumFailed);
+
+	if (NumFilled > 0)
+	{
+		FMeshDescription Filled;
+		MeshGeometryOps::ConvertDynamicToDescription(Working->GetMeshRef(), Filled);
+		FScopedTransaction Transaction(NSLOCTEXT("UEMCPBridge", "MeshFillHoles", "Mesh: fill holes"));
+		Mesh->Modify();
+		*MeshDesc = MoveTemp(Filled);
+		Mesh->CommitMeshDescription(LodIndex);
+		Mesh->PostEditChange();
+		Mesh->MarkPackageDirty();
+	}
+
+	// Filled holes rewrite the LOD (patch triangles carry the converter's
+	// default attributes), so the response has no byte-equality promise - the
+	// caller checks vertexColors and lods to see what the fill produced.
+	return MakeResult(NumFilled, NumFailed);
+}
+
+// mirror_mesh: reflect one LOD across a world axis, in place - positions,
+// normals and tangents negate their component on the axis, binormal signs
+// flip, and every polygon's winding reverses to keep the triangles facing
+// outward. The triangle count is unchanged and the vertex color / UV streams
+// are instance attributes that move with their instances untouched, so they
+// stay byte-identical.
+TSharedPtr<FJsonValue> FAssetHandlers::MirrorMesh(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (auto Err = RequireString(Params, TEXT("assetPath"), AssetPath)) return Err;
+	REQUIRE_ASSET(UStaticMesh, Mesh, AssetPath);
+
+	const FString Axis = OptionalString(Params, TEXT("axis"), TEXT(""));
+	const FString AxisLower = Axis.ToLower();
+	int32 AxisIndex = -1;
+	if (AxisLower == TEXT("x")) AxisIndex = 0;
+	else if (AxisLower == TEXT("y")) AxisIndex = 1;
+	else if (AxisLower == TEXT("z")) AxisIndex = 2;
+	else
+	{
+		return MCPError(FString::Printf(TEXT("axis must be one of 'x', 'y', 'z' (got '%s')"), *Axis));
+	}
+
+	const int32 LodIndex = OptionalInt(Params, TEXT("lod"), 0);
+	FMeshDescription* MeshDesc = nullptr;
+	if (auto Err = MeshGeometryOps::ResolveLodDescription(Mesh, LodIndex, MeshDesc)) return Err;
+
+	FScopedTransaction Transaction(NSLOCTEXT("UEMCPBridge", "MeshMirror", "Mesh: mirror"));
+	Mesh->Modify();
+	FStaticMeshAttributes Attributes(*MeshDesc);
+	TVertexAttributesRef<FVector3f> Positions = Attributes.GetVertexPositions();
+	for (const FVertexID VertexID : MeshDesc->Vertices().GetElementIDs())
+	{
+		FVector3f& Position = Positions[VertexID];
+		Position[AxisIndex] = -Position[AxisIndex];
+	}
+
+	// The tangent plane flips with the geometry: the axis component of every
+	// normal and tangent negates, and every binormal sign negates with it.
+	// Streams a description does not carry have nothing to flip.
+	TVertexInstanceAttributesRef<FVector3f> Normals = Attributes.GetVertexInstanceNormals();
+	if (Normals.IsValid() && Normals.GetNumElements() > 0)
+	{
+		for (const FVertexInstanceID InstanceID : MeshDesc->VertexInstances().GetElementIDs())
+		{
+			FVector3f& Normal = Normals[InstanceID];
+			Normal[AxisIndex] = -Normal[AxisIndex];
+		}
+	}
+	TVertexInstanceAttributesRef<FVector3f> Tangents = Attributes.GetVertexInstanceTangents();
+	if (Tangents.IsValid() && Tangents.GetNumElements() > 0)
+	{
+		for (const FVertexInstanceID InstanceID : MeshDesc->VertexInstances().GetElementIDs())
+		{
+			FVector3f& Tangent = Tangents[InstanceID];
+			Tangent[AxisIndex] = -Tangent[AxisIndex];
+		}
+	}
+	TVertexInstanceAttributesRef<float> BinormalSigns = Attributes.GetVertexInstanceBinormalSigns();
+	if (BinormalSigns.IsValid() && BinormalSigns.GetNumElements() > 0)
+	{
+		for (const FVertexInstanceID InstanceID : MeshDesc->VertexInstances().GetElementIDs())
+		{
+			BinormalSigns[InstanceID] = -BinormalSigns[InstanceID];
+		}
+	}
+
+	// A reflection reverses triangle handedness: flip every polygon's winding
+	// (the engine helper rebuilds the polygon's triangles from the reversed
+	// contour). Attribute values themselves move with their instances
+	// untouched - vertex colors and UVs come out byte-identical.
+	TArray<FPolygonID> PolygonIDs;
+	for (const FPolygonID PolygonID : MeshDesc->Polygons().GetElementIDs())
+	{
+		PolygonIDs.Add(PolygonID);
+	}
+	for (const FPolygonID PolygonID : PolygonIDs)
+	{
+		MeshDesc->ReversePolygonFacing(PolygonID);
+	}
+
+	Mesh->CommitMeshDescription(LodIndex);
+	Mesh->PostEditChange();
+	Mesh->MarkPackageDirty();
+
+	auto Result = MCPSuccess();
+	MCPSetUpdated(Result);
+	Result->SetStringField(TEXT("assetPath"), AssetPath);
+	Result->SetNumberField(TEXT("lod"), LodIndex);
+	Result->SetStringField(TEXT("axis"), AxisLower);
+	Result->SetNumberField(TEXT("triangles"), MeshGeometryOps::CountDescriptionTriangles(Mesh->GetMeshDescription(LodIndex)));
+	Result->SetObjectField(TEXT("vertexColors"), MeshGeometryOps::CollectVertexColorSummary(Mesh->GetMeshDescription(LodIndex)));
+	Result->SetArrayField(TEXT("lods"), MeshLodOps::CollectRenderLodEntries(Mesh));
 	return MCPResult(Result);
 }

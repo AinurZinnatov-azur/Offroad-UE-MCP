@@ -276,6 +276,9 @@ void FAssetHandlers::RegisterHandlers(FMCPHandlerRegistry& Registry)
 	Registry.RegisterHandler(TEXT("set_lod_screen_sizes"), &SetLodScreenSizes);
 	Registry.RegisterHandler(TEXT("copy_lod"), &CopyLod);
 	Registry.RegisterHandler(TEXT("get_lod_section_slots"), &GetLodSectionSlots);
+	Registry.RegisterHandler(TEXT("simplify_mesh"), &SimplifyMesh);
+	Registry.RegisterHandler(TEXT("fill_mesh_holes"), &FillMeshHoles);
+	Registry.RegisterHandler(TEXT("mirror_mesh"), &MirrorMesh);
 	Registry.RegisterHandler(TEXT("set_mesh_nav"), &SetMeshNav);
 	Registry.RegisterHandler(TEXT("move_folder"), &MoveFolder);
 	Registry.RegisterHandler(TEXT("create_folder"), &CreateFolder);

@@ -26,6 +26,7 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/PackageName.h"
 #include "StaticMeshAttributes.h"
+#include "StaticMeshResources.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectGlobals.h"
 
@@ -270,6 +271,113 @@ namespace MeshInspectFixture
 			return nullptr;
 		}
 		return Mesh;
+	}
+
+	// Everything a LOD write must leave untouched on a LOD it does not target:
+	// counts, the render UV-channel count, the whole LOD0 FMeshBuildSettings
+	// struct (its own equality operator compares every field), NeverStream and
+	// the authored screen size. Shared by the LOD and geometry test files.
+	struct FLod0Snapshot
+	{
+		int32 RenderVertices = 0;
+		int32 RenderTriangles = 0;
+		int32 RenderUvChannels = 0;
+		FMeshBuildSettings BuildSettings;
+		bool bNeverStream = false;
+		float ScreenSize = 0.0f;
+		bool bValid = false;
+	};
+
+	inline FLod0Snapshot SnapshotLod0(const UStaticMesh* Mesh)
+	{
+		FLod0Snapshot Snapshot;
+		if (!Mesh)
+		{
+			return Snapshot;
+		}
+		const FStaticMeshRenderData* RenderData = Mesh->GetRenderData();
+		if (!RenderData || RenderData->LODResources.Num() == 0 || Mesh->GetNumSourceModels() == 0)
+		{
+			return Snapshot;
+		}
+		const FStaticMeshLODResources& Lod = RenderData->LODResources[0];
+		Snapshot.RenderVertices = Lod.GetNumVertices();
+		Snapshot.RenderTriangles = Lod.GetNumTriangles();
+		Snapshot.RenderUvChannels = Lod.VertexBuffers.StaticMeshVertexBuffer.GetNumTexCoords();
+		Snapshot.BuildSettings = Mesh->GetSourceModel(0).BuildSettings;
+		Snapshot.bNeverStream = Mesh->NeverStream != 0;
+		Snapshot.ScreenSize = Mesh->GetSourceModel(0).ScreenSize.Default;
+		Snapshot.bValid = true;
+		return Snapshot;
+	}
+
+	// Runs compare_meshes with compareAttributes=true and asserts the byte
+	// exact LOD0 vertex color / UV equality of Mesh against its pristine
+	// duplicate. Returns false (with the failure already recorded) so callers
+	// can bail out before drawing conclusions from a broken baseline.
+	inline bool AssertAttributesEqual(FAutomationTestBase* Test, FMCPHandlerRegistry& Registry,
+		UStaticMesh* Mesh, UStaticMesh* Reference, const FString& Context)
+	{
+		TSharedPtr<FJsonObject> Request = MakeShared<FJsonObject>();
+		Request->SetStringField(TEXT("assetPathA"), Mesh->GetPathName());
+		Request->SetStringField(TEXT("assetPathB"), Reference->GetPathName());
+		Request->SetBoolField(TEXT("compareAttributes"), true);
+		const TSharedPtr<FJsonObject> Response = MaterialTestActions::RunAction(
+			Test, Registry, TEXT("compare_meshes"), Request);
+		if (!Response)
+		{
+			return false;
+		}
+		Test->TestTrue(FString::Printf(TEXT("%s: attribute comparison succeeds"), *Context),
+			MaterialTestActions::SuccessFlag(Response));
+		Test->TestTrue(FString::Printf(TEXT("%s: LOD0 vertex colors are byte-identical"), *Context),
+			Response->GetBoolField(TEXT("vertexColorsEqual")));
+		Test->TestTrue(FString::Printf(TEXT("%s: LOD0 UVs are byte-identical"), *Context),
+			Response->GetBoolField(TEXT("uvsEqual")));
+		return MaterialTestActions::SuccessFlag(Response)
+			&& Response->GetBoolField(TEXT("vertexColorsEqual"))
+			&& Response->GetBoolField(TEXT("uvsEqual"));
+	}
+
+	// Translate every LOD0 vertex position by Delta and rebuild the render
+	// data, so a test can turn the symmetric engine shapes into an asymmetric
+	// fixture whose mirrored bounds are actually observable.
+	inline bool OffsetMeshPositions(UStaticMesh* Mesh, const FVector3f& Delta)
+	{
+		FMeshDescription* Description = Mesh ? Mesh->GetMeshDescription(0) : nullptr;
+		if (!Description)
+		{
+			return false;
+		}
+		FStaticMeshAttributes Attributes(*Description);
+		TVertexAttributesRef<FVector3f> Positions = Attributes.GetVertexPositions();
+		for (const FVertexID VertexID : Description->Vertices().GetElementIDs())
+		{
+			Positions[VertexID] += Delta;
+		}
+		return CommitAndBuild(Mesh);
+	}
+
+	// Delete LOD0's first polygon (leaving an open boundary loop where it
+	// used to be) and rebuild the render data, the hole-fill fixture.
+	inline bool DeleteFirstPolygon(UStaticMesh* Mesh)
+	{
+		FMeshDescription* Description = Mesh ? Mesh->GetMeshDescription(0) : nullptr;
+		if (!Description)
+		{
+			return false;
+		}
+		TArray<FPolygonID> PolygonIDs;
+		for (const FPolygonID PolygonID : Description->Polygons().GetElementIDs())
+		{
+			PolygonIDs.Add(PolygonID);
+		}
+		if (PolygonIDs.Num() == 0)
+		{
+			return false;
+		}
+		Description->DeletePolygon(PolygonIDs[0]);
+		return CommitAndBuild(Mesh);
 	}
 
 	// Same cleanup contract as the blueprint fixture: mark the package garbage

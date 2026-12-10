@@ -206,6 +206,17 @@ private:
 	static TSharedPtr<FJsonValue> AutoGenerateLods(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> SetLodScreenSizes(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> CopyLod(const TSharedPtr<FJsonObject>& Params);
+	// Geometry writes on one LOD, same commit discipline as the LOD writes
+	// above (cached description edited or replaced, one PostEditChange rebuild
+	// with the mesh's own build settings, no BuildFromMeshDescriptions).
+	// simplify_mesh reduces a LOD to a triangle budget with UV-seam splits and
+	// collapses off; fill_mesh_holes closes open boundary loops (a hole-free
+	// LOD is a reported no-op); mirror_mesh reflects a LOD across one axis in
+	// place - bounds flip, triangle count and the vertex color / UV streams
+	// stay byte-identical.
+	static TSharedPtr<FJsonValue> SimplifyMesh(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> FillMeshHoles(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> MirrorMesh(const TSharedPtr<FJsonObject>& Params);
 	// Read-only per-LOD section table (material index, triangles, material
 	// path and slot name per section).
 	static TSharedPtr<FJsonValue> GetLodSectionSlots(const TSharedPtr<FJsonObject>& Params);
