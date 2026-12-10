@@ -74,6 +74,16 @@ namespace MeshInspectFixture
 		}
 		if (bPaintVertexColors)
 		{
+			// The engine cube ships without a registered color attribute, and
+			// the attributes ref of an unregistered attribute is empty:
+			// assigning through it would dereference null. Registering first
+			// fills every existing vertex instance with the engine's default
+			// white; registering an attribute that already exists keeps its
+			// values. The per-instance writes below overwrite the defaults.
+			Description->VertexInstanceAttributes().RegisterAttribute<FVector4f>(
+				MeshAttribute::VertexInstance::Color, 1,
+				FVector4f(1.0f, 1.0f, 1.0f, 1.0f),
+				EMeshAttributeFlags::Lerpable | EMeshAttributeFlags::Mandatory);
 			FStaticMeshAttributes Attributes(*Description);
 			TVertexInstanceAttributesRef<FVector4f> Colors = Attributes.GetVertexInstanceColors();
 			for (const FVertexInstanceID InstanceID : Description->VertexInstances().GetElementIDs())

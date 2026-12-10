@@ -2058,8 +2058,10 @@ TSharedPtr<FJsonValue> FAssetHandlers::AnalyzeMeshQuality(const TSharedPtr<FJson
 // Scalar comparison of two mesh assets (StaticMesh or SkeletalMesh): per
 // metric, both values, the difference and its percentage. equal is true when
 // every comparable metric matched, so a caller gets one boolean to branch on
-// plus the deltas to explain it. Attribute-level comparison (vertex colors,
-// UVs) is a separate concern handled by compareAttributes in a sibling action.
+// plus the deltas to explain it. compareAttributes=true adds the byte-exact
+// LOD0 attribute comparison (vertex colors, UVs) on top; that part reads the
+// mesh descriptions, so it applies to static meshes only, and it feeds the
+// same equal flag.
 TSharedPtr<FJsonValue> FAssetHandlers::CompareMeshes(const TSharedPtr<FJsonObject>& Params)
 {
 	FString PathA;
@@ -2160,7 +2162,271 @@ TSharedPtr<FJsonValue> FAssetHandlers::CompareMeshes(const TSharedPtr<FJsonObjec
 	BuildDelta(TEXT("materialCount"));
 	BuildDelta(TEXT("lodCount"));
 
-	Result->SetBoolField(TEXT("equal"), ComparableMetrics > 0 && DifferentMetrics == 0);
+	// Attribute-level comparison (vertex colors, UVs): the byte-exact LOD0
+	// invariant check used around geometry and LOD operations. The mesh
+	// description is the only place those values survive unchanged - the
+	// build quantizes them for the render streams - so the comparison runs
+	// there rather than on render data.
+	const bool bCompareAttributes = OptionalBool(Params, TEXT("compareAttributes"), false);
+	FMeshAttributeDiff AttributeDiff;
+	if (bCompareAttributes)
+	{
+		UStaticMesh* StaticA = Cast<UStaticMesh>(ObjA);
+		UStaticMesh* StaticB = Cast<UStaticMesh>(ObjB);
+		if (!StaticA || !StaticB)
+		{
+			return MCPError(TEXT("compareAttributes=true requires two StaticMesh assets (attribute comparison is not implemented for SkeletalMesh)"));
+		}
+		FMeshDescription* DescriptionA = StaticA->GetMeshDescription(0);
+		FMeshDescription* DescriptionB = StaticB->GetMeshDescription(0);
+		if (!DescriptionA || !DescriptionB)
+		{
+			return MCPError(TEXT("compareAttributes=true requires a LOD0 mesh description on both meshes"));
+		}
+		CompareMeshDescriptionAttributes(*DescriptionA, *DescriptionB, AttributeDiff);
+
+		auto AttributesResult = MakeShared<FJsonObject>();
+		AttributesResult->SetBoolField(TEXT("topologyMismatch"), AttributeDiff.bTopologyMismatch);
+		AttributesResult->SetNumberField(TEXT("vertexInstancesCompared"), AttributeDiff.VertexInstancesCompared);
+
+		auto VertexColorsObj = MakeShared<FJsonObject>();
+		VertexColorsObj->SetBoolField(TEXT("equal"), AttributeDiff.bVertexColorsEqual);
+		VertexColorsObj->SetBoolField(TEXT("comparable"), AttributeDiff.bVertexColorsComparable);
+		VertexColorsObj->SetNumberField(TEXT("compared"), AttributeDiff.VertexInstancesCompared);
+		VertexColorsObj->SetNumberField(TEXT("differences"), AttributeDiff.VertexColorDifferences);
+		VertexColorsObj->SetNumberField(TEXT("maxDiff"), AttributeDiff.VertexColorMaxDiff);
+		AttributesResult->SetObjectField(TEXT("vertexColors"), VertexColorsObj);
+
+		auto UvsObj = MakeShared<FJsonObject>();
+		UvsObj->SetBoolField(TEXT("equal"), AttributeDiff.bUvsEqual);
+		UvsObj->SetBoolField(TEXT("comparable"), AttributeDiff.bUvsComparable);
+		UvsObj->SetNumberField(TEXT("channelsA"), AttributeDiff.UvChannelsA);
+		UvsObj->SetNumberField(TEXT("channelsB"), AttributeDiff.UvChannelsB);
+		UvsObj->SetNumberField(TEXT("channelsCompared"), AttributeDiff.UvChannelsCompared);
+		UvsObj->SetNumberField(TEXT("channelsWithDifferences"), AttributeDiff.UvChannelsWithDifferences);
+		UvsObj->SetNumberField(TEXT("elementDifferences"), AttributeDiff.UvElementDifferences);
+		UvsObj->SetNumberField(TEXT("maxDiff"), AttributeDiff.UvMaxDiff);
+		AttributesResult->SetObjectField(TEXT("uvs"), UvsObj);
+
+		Result->SetObjectField(TEXT("attributes"), AttributesResult);
+		Result->SetBoolField(TEXT("vertexColorsEqual"), AttributeDiff.bVertexColorsEqual);
+		Result->SetBoolField(TEXT("uvsEqual"), AttributeDiff.bUvsEqual);
+	}
+
+	bool bEqual = ComparableMetrics > 0 && DifferentMetrics == 0;
+	if (bCompareAttributes)
+	{
+		bEqual = bEqual && AttributeDiff.bVertexColorsEqual && AttributeDiff.bUvsEqual;
+	}
+	Result->SetBoolField(TEXT("equal"), bEqual);
 	Result->SetObjectField(TEXT("delta"), Delta);
 	return MCPResult(Result);
+}
+
+// Per-channel vertex color statistics of one LOD, read from the mesh
+// description rather than the render-data color buffer: the build quantizes
+// description colors to 8-bit sRGB and skips all-default streams, so only the
+// description carries the exact float values the LOD0 invariant is defined
+// over. A mesh without vertex colors reports hasVertexColors=false - that is
+// a reported fact, not an error. An all-default (white) stream counts as
+// absent, matching the engine builder's own rule for when to allocate a color
+// buffer at all.
+TSharedPtr<FJsonValue> FAssetHandlers::GetMeshVertexColors(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (auto Err = RequireString(Params, TEXT("assetPath"), AssetPath)) return Err;
+	const int32 LodIndex = OptionalInt(Params, TEXT("lod"), 0);
+	REQUIRE_ASSET(UStaticMesh, Mesh, AssetPath);
+
+	FMeshDescription* MeshDesc = Mesh->GetMeshDescription(LodIndex);
+	if (!MeshDesc)
+	{
+		return MCPError(FString::Printf(TEXT("Invalid LOD index %d (mesh has %d LODs)"), LodIndex, Mesh->GetNumLODs()));
+	}
+
+	auto Result = MCPSuccess();
+	Result->SetStringField(TEXT("assetPath"), AssetPath);
+	Result->SetNumberField(TEXT("lod"), LodIndex);
+
+	TArray<FVertexInstanceID> InstanceIDs;
+	for (const FVertexInstanceID InstanceID : MeshDesc->VertexInstances().GetElementIDs())
+	{
+		InstanceIDs.Add(InstanceID);
+	}
+	FStaticMeshAttributes Attributes(*MeshDesc);
+	// The attributes ref of an unregistered attribute is empty (IsValid
+	// false), so this covers meshes that never had a color stream as well as
+	// empty LODs.
+	TVertexInstanceAttributesConstRef<FVector4f> Colors = Attributes.GetVertexInstanceColors();
+	const bool bHasColorAttribute = Colors.IsValid() && Colors.GetNumElements() > 0 && InstanceIDs.Num() > 0;
+	if (!bHasColorAttribute)
+	{
+		Result->SetBoolField(TEXT("hasVertexColors"), false);
+		Result->SetNumberField(TEXT("vertexInstances"), 0);
+		return MCPResult(Result);
+	}
+
+	constexpr int32 HistogramBuckets = 16;
+	const FVector4f DefaultColor(1.0f, 1.0f, 1.0f, 1.0f);
+
+	struct FChannelStats
+	{
+		float Min = FLT_MAX;
+		float Max = -FLT_MAX;
+		double Sum = 0.0;
+		int32 Buckets[HistogramBuckets] = {};
+	};
+	FChannelStats Stats[4];
+	bool bAnyNonDefault = false;
+	for (const FVertexInstanceID InstanceID : InstanceIDs)
+	{
+		const FVector4f Color = Colors[InstanceID];
+		const float Components[4] = { Color.X, Color.Y, Color.Z, Color.W };
+		for (int32 Channel = 0; Channel < 4; ++Channel)
+		{
+			FChannelStats& Stat = Stats[Channel];
+			Stat.Min = FMath::Min(Stat.Min, Components[Channel]);
+			Stat.Max = FMath::Max(Stat.Max, Components[Channel]);
+			Stat.Sum += Components[Channel];
+			// Values outside [0,1] clamp into the edge buckets; min and max
+			// stay raw so the caller still sees the real range.
+			++Stat.Buckets[FMath::Clamp(FMath::FloorToInt32(Components[Channel] * HistogramBuckets), 0, HistogramBuckets - 1)];
+		}
+		bAnyNonDefault = bAnyNonDefault || Color != DefaultColor;
+	}
+
+	if (!bAnyNonDefault)
+	{
+		Result->SetBoolField(TEXT("hasVertexColors"), false);
+		Result->SetNumberField(TEXT("vertexInstances"), 0);
+		return MCPResult(Result);
+	}
+
+	const TCHAR* ChannelNames[4] = { TEXT("r"), TEXT("g"), TEXT("b"), TEXT("a") };
+	auto Channels = MakeShared<FJsonObject>();
+	for (int32 Channel = 0; Channel < 4; ++Channel)
+	{
+		const FChannelStats& Stat = Stats[Channel];
+		auto ChannelObj = MakeShared<FJsonObject>();
+		ChannelObj->SetNumberField(TEXT("min"), Stat.Min);
+		ChannelObj->SetNumberField(TEXT("max"), Stat.Max);
+		ChannelObj->SetNumberField(TEXT("mean"), Stat.Sum / InstanceIDs.Num());
+		TArray<TSharedPtr<FJsonValue>> Histogram;
+		Histogram.Reserve(HistogramBuckets);
+		for (int32 Bucket = 0; Bucket < HistogramBuckets; ++Bucket)
+		{
+			Histogram.Add(MakeShared<FJsonValueNumber>(static_cast<double>(Stat.Buckets[Bucket])));
+		}
+		ChannelObj->SetArrayField(TEXT("histogram"), Histogram);
+		Channels->SetObjectField(ChannelNames[Channel], ChannelObj);
+	}
+
+	Result->SetBoolField(TEXT("hasVertexColors"), true);
+	Result->SetNumberField(TEXT("vertexInstances"), InstanceIDs.Num());
+	Result->SetObjectField(TEXT("channels"), Channels);
+	return MCPResult(Result);
+}
+
+// Byte-exact (no epsilon) comparison of the vertex color and UV attributes of
+// two mesh descriptions. Any changed value counts as a difference: geometry
+// and LOD workflows use this as their before/after invariant, where "nearly
+// the same" is the same as broken. Elements compare in each description's
+// vertex instance order; when the instance counts differ nothing can be
+// compared and both streams report as unequal. A stream present on one side
+// only reports differences = -1 rather than a count. Returns false when the
+// comparison was impossible (topology mismatch).
+bool FAssetHandlers::CompareMeshDescriptionAttributes(FMeshDescription& DescriptionA, FMeshDescription& DescriptionB, FMeshAttributeDiff& OutDiff)
+{
+	OutDiff = FMeshAttributeDiff();
+
+	TArray<FVertexInstanceID> InstancesA;
+	for (const FVertexInstanceID InstanceID : DescriptionA.VertexInstances().GetElementIDs())
+	{
+		InstancesA.Add(InstanceID);
+	}
+	TArray<FVertexInstanceID> InstancesB;
+	for (const FVertexInstanceID InstanceID : DescriptionB.VertexInstances().GetElementIDs())
+	{
+		InstancesB.Add(InstanceID);
+	}
+
+	OutDiff.VertexInstancesCompared = InstancesA.Num();
+	if (InstancesA.Num() != InstancesB.Num())
+	{
+		OutDiff.bTopologyMismatch = true;
+		OutDiff.bVertexColorsEqual = false;
+		OutDiff.bUvsEqual = false;
+		return false;
+	}
+
+	FStaticMeshAttributes AttributesA(DescriptionA);
+	FStaticMeshAttributes AttributesB(DescriptionB);
+
+	// Vertex colors, byte-exact.
+	TVertexInstanceAttributesConstRef<FVector4f> ColorsA = AttributesA.GetVertexInstanceColors();
+	TVertexInstanceAttributesConstRef<FVector4f> ColorsB = AttributesB.GetVertexInstanceColors();
+	const bool bHasColorsA = ColorsA.IsValid() && ColorsA.GetNumElements() > 0;
+	const bool bHasColorsB = ColorsB.IsValid() && ColorsB.GetNumElements() > 0;
+	if (bHasColorsA != bHasColorsB)
+	{
+		OutDiff.bVertexColorsEqual = false;
+		OutDiff.VertexColorDifferences = -1;
+	}
+	else if (bHasColorsA)
+	{
+		OutDiff.bVertexColorsComparable = true;
+		for (int32 Index = 0; Index < InstancesA.Num(); ++Index)
+		{
+			const FVector4f ColorA = ColorsA[InstancesA[Index]];
+			const FVector4f ColorB = ColorsB[InstancesB[Index]];
+			if (ColorA != ColorB)
+			{
+				++OutDiff.VertexColorDifferences;
+				OutDiff.VertexColorMaxDiff = FMath::Max(OutDiff.VertexColorMaxDiff,
+					static_cast<double>(FMath::Max3(
+						FMath::Abs(ColorA.X - ColorB.X),
+						FMath::Abs(ColorA.Y - ColorB.Y),
+						FMath::Max(FMath::Abs(ColorA.Z - ColorB.Z), FMath::Abs(ColorA.W - ColorB.W)))));
+			}
+		}
+		OutDiff.bVertexColorsEqual = OutDiff.VertexColorDifferences == 0;
+	}
+
+	// UVs, per channel, byte-exact.
+	TVertexInstanceAttributesConstRef<FVector2f> UvsA = AttributesA.GetVertexInstanceUVs();
+	TVertexInstanceAttributesConstRef<FVector2f> UvsB = AttributesB.GetVertexInstanceUVs();
+	OutDiff.UvChannelsA = UvsA.IsValid() ? UvsA.GetNumChannels() : 0;
+	OutDiff.UvChannelsB = UvsB.IsValid() ? UvsB.GetNumChannels() : 0;
+	if (OutDiff.UvChannelsA != OutDiff.UvChannelsB)
+	{
+		OutDiff.bUvsEqual = false;
+	}
+	else
+	{
+		OutDiff.bUvsComparable = true;
+		OutDiff.UvChannelsCompared = OutDiff.UvChannelsA;
+		for (int32 Channel = 0; Channel < OutDiff.UvChannelsA; ++Channel)
+		{
+			int32 ChannelDifferences = 0;
+			for (int32 Index = 0; Index < InstancesA.Num(); ++Index)
+			{
+				const FVector2f UvA = UvsA.Get(InstancesA[Index], Channel);
+				const FVector2f UvB = UvsB.Get(InstancesB[Index], Channel);
+				if (UvA != UvB)
+				{
+					++ChannelDifferences;
+					++OutDiff.UvElementDifferences;
+					OutDiff.UvMaxDiff = FMath::Max(OutDiff.UvMaxDiff,
+						static_cast<double>(FMath::Max(FMath::Abs(UvA.X - UvB.X), FMath::Abs(UvA.Y - UvB.Y))));
+				}
+			}
+			if (ChannelDifferences > 0)
+			{
+				++OutDiff.UvChannelsWithDifferences;
+			}
+		}
+		OutDiff.bUvsEqual = OutDiff.UvElementDifferences == 0;
+	}
+
+	return true;
 }

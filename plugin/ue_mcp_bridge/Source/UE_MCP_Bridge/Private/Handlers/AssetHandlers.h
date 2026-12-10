@@ -4,6 +4,38 @@
 #include "Dom/JsonValue.h"
 #include "Dom/JsonObject.h"
 
+struct FMeshDescription;
+
+// Outcome of FAssetHandlers::CompareMeshDescriptionAttributes: byte-exact
+// (no epsilon) comparison of the vertex color and UV attributes of two mesh
+// descriptions. All counts are per element (vertex instance); maxDiff is the
+// largest absolute component difference seen, or 0 when everything matched.
+struct FMeshAttributeDiff
+{
+	// Vertex instance counts differed: element-wise comparison is impossible
+	// and both streams report as unequal.
+	bool bTopologyMismatch = false;
+	int32 VertexInstancesCompared = 0;
+
+	// Vertex colors. differences == -1 marks streams that could not be
+	// compared element-wise (present on one side only).
+	bool bVertexColorsEqual = true;
+	bool bVertexColorsComparable = false;
+	int32 VertexColorDifferences = 0;
+	double VertexColorMaxDiff = 0.0;
+
+	// UVs, per channel. bUvsEqual covers channel presence and every compared
+	// element; elementDifferences counts differing (channel, instance) pairs.
+	bool bUvsEqual = true;
+	bool bUvsComparable = false;
+	int32 UvChannelsA = 0;
+	int32 UvChannelsB = 0;
+	int32 UvChannelsCompared = 0;
+	int32 UvChannelsWithDifferences = 0;
+	int32 UvElementDifferences = 0;
+	double UvMaxDiff = 0.0;
+};
+
 class FAssetHandlers
 {
 public:
@@ -157,6 +189,14 @@ private:
 	static TSharedPtr<FJsonValue> GetVertexData(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> AnalyzeMeshQuality(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> CompareMeshes(const TSharedPtr<FJsonObject>& Params);
+	// Per-channel vertex color statistics of one LOD, read from the mesh
+	// description so the reported values are the exact floats geometry and
+	// LOD operations must preserve.
+	static TSharedPtr<FJsonValue> GetMeshVertexColors(const TSharedPtr<FJsonObject>& Params);
+	// Byte-exact vertex color / UV comparison of two mesh descriptions. The
+	// invariant check used before and after geometry and LOD operations.
+	// Returns false when the descriptions cannot be compared element-wise.
+	static bool CompareMeshDescriptionAttributes(FMeshDescription& DescriptionA, FMeshDescription& DescriptionB, FMeshAttributeDiff& OutDiff);
 	static TSharedPtr<FJsonValue> MoveFolder(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> SetMeshNav(const TSharedPtr<FJsonObject>& Params);
 	// #212: create empty content browser folders
