@@ -187,6 +187,89 @@ bool FMeshLodAutoGenerateTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// auto_generate_lods on a mesh that already has a LOD chain: the appended
+// LODs continue it, so triangles and screen sizes keep descending past the
+// last existing LOD instead of restarting from LOD0's budget.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMeshLodAutoGenerateExtendTest,
+	"UE.MCP.Mesh.Lod.AutoGenerateExtend",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMeshLodAutoGenerateExtendTest::RunTest(const FString& Parameters)
+{
+	UStaticMesh* Mesh = MeshInspectFixture::CreateTestMeshIcosphere(TEXT("MeshLodExtendIcosphere"), /*bPaintVertexColors*/ true);
+	TestNotNull(TEXT("fixture icosphere created"), Mesh);
+	if (!Mesh)
+	{
+		return true;
+	}
+
+	FMCPHandlerRegistry Registry;
+	FAssetHandlers::RegisterHandlers(Registry);
+
+	TSharedPtr<FJsonObject> Request = MeshLodTest::MakePathRequest(Mesh->GetPathName());
+	Request->SetNumberField(TEXT("lodCount"), 3);
+	const TSharedPtr<FJsonObject> First = MaterialTestActions::RunAction(this, Registry, TEXT("auto_generate_lods"), Request);
+	TestTrue(TEXT("the initial chain of three LODs is generated"), First && MaterialTestActions::SuccessFlag(First));
+
+	Request = MeshLodTest::MakePathRequest(Mesh->GetPathName());
+	Request->SetNumberField(TEXT("lodCount"), 4);
+	const TSharedPtr<FJsonObject> Extended = MaterialTestActions::RunAction(this, Registry, TEXT("auto_generate_lods"), Request);
+	TestTrue(TEXT("the chain is extended to four LODs"), Extended && MaterialTestActions::SuccessFlag(Extended));
+
+	const TSharedPtr<FJsonObject> Readback = MaterialTestActions::RunAction(
+		this, Registry, TEXT("get_mesh_lods"), MeshLodTest::MakePathRequest(Mesh->GetPathName()));
+	const TArray<TSharedPtr<FJsonValue>> Lods = Readback ? MaterialTestActions::ArrayField(Readback, TEXT("lods")) : TArray<TSharedPtr<FJsonValue>>();
+	if (TestEqual(TEXT("readback lists four LODs"), Lods.Num(), 4))
+	{
+		for (int32 LodIndex = 1; LodIndex < Lods.Num(); ++LodIndex)
+		{
+			const TSharedPtr<FJsonObject> Previous = Lods[LodIndex - 1]->AsObject();
+			const TSharedPtr<FJsonObject> Current = Lods[LodIndex]->AsObject();
+			TestTrue(FString::Printf(TEXT("LOD%d has fewer triangles than LOD%d"), LodIndex, LodIndex - 1),
+				Current->GetNumberField(TEXT("triangles")) < Previous->GetNumberField(TEXT("triangles")));
+			TestTrue(FString::Printf(TEXT("LOD%d switches in at a smaller screen size than LOD%d"), LodIndex, LodIndex - 1),
+				Current->GetNumberField(TEXT("screenSize")) < Previous->GetNumberField(TEXT("screenSize")));
+		}
+	}
+
+	MeshInspectFixture::CleanupTestMesh(Mesh);
+	return true;
+}
+
+// auto_generate_lods on a mesh the seam-preserving simplifier cannot reduce
+// (the fixture cube: every face is its own UV island) fails without writing,
+// rather than appending LODs as heavy as the one before them.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMeshLodAutoGenerateFloorTest,
+	"UE.MCP.Mesh.Lod.AutoGenerateFloor",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMeshLodAutoGenerateFloorTest::RunTest(const FString& Parameters)
+{
+	UStaticMesh* Mesh = MeshInspectFixture::CreateTestMesh(TEXT("MeshLodFloorCube"), /*bPaintVertexColors*/ true);
+	TestNotNull(TEXT("fixture cube created"), Mesh);
+	if (!Mesh)
+	{
+		return true;
+	}
+
+	FMCPHandlerRegistry Registry;
+	FAssetHandlers::RegisterHandlers(Registry);
+
+	const MeshInspectFixture::FLod0Snapshot Before = MeshInspectFixture::SnapshotLod0(Mesh);
+	TSharedPtr<FJsonObject> Request = MeshLodTest::MakePathRequest(Mesh->GetPathName());
+	Request->SetNumberField(TEXT("lodCount"), 2);
+	const TSharedPtr<FJsonObject> Response = MaterialTestActions::RunAction(this, Registry, TEXT("auto_generate_lods"), Request);
+	TestTrue(TEXT("a LOD the simplifier cannot make lighter is rejected"),
+		Response && !MaterialTestActions::SuccessFlag(Response));
+	TestEqual(TEXT("the rejected call leaves the LOD count alone"), Mesh->GetNumSourceModels(), 1);
+	MeshLodTest::AssertLod0Unchanged(this, Before, Mesh, TEXT("after the floored call"));
+
+	MeshInspectFixture::CleanupTestMesh(Mesh);
+	return true;
+}
+
 // set_lod_screen_sizes: values round-trip through the source model and the
 // render data; a wrong element count is rejected before the mesh changes.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(

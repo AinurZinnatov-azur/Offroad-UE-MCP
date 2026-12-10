@@ -2681,9 +2681,13 @@ bool FAssetHandlers::CompareMeshDescriptionAttributes(FMeshDescription& Descript
 //
 // lodCount names the total LOD count after the call. keepFractions
 // optionally names, per generated LOD, how much of the LOD0 triangle count
-// to keep - a single number applies to all generated LODs; the default 0.5
-// halves every step. Seam splits and seam collapses stay off so UV island
-// borders and the vertex instances along them survive into every LOD.
+// to keep - a single number applies to all generated LODs. By default the
+// generated LODs continue the existing chain: each halves the triangle
+// budget and the screen size of the LOD before it, starting from the last
+// existing LOD. Seam splits and seam collapses stay off so UV island borders
+// and the vertex instances along them survive into every LOD; that pins a
+// floor under the simplifier, and a generated LOD that does not come out
+// lighter than the one before it fails the call before anything is written.
 TSharedPtr<FJsonValue> FAssetHandlers::AutoGenerateLods(const TSharedPtr<FJsonObject>& Params)
 {
 	FString AssetPath;
@@ -2707,6 +2711,16 @@ TSharedPtr<FJsonValue> FAssetHandlers::AutoGenerateLods(const TSharedPtr<FJsonOb
 	}
 	const int32 GeneratedCount = RequestedLodCount - CurrentLods;
 
+	// The chain the generated LODs continue: the last existing LOD's built
+	// triangle count and switching screen size.
+	const FStaticMeshRenderData* RenderData = Mesh->GetRenderData();
+	if (!RenderData || !RenderData->LODResources.IsValidIndex(CurrentLods - 1))
+	{
+		return MCPError(TEXT("Mesh has no built render data for its last LOD to continue the LOD chain from"));
+	}
+	const int32 LastTriangles = RenderData->LODResources[CurrentLods - 1].GetNumTriangles();
+	const float LastScreenSize = RenderData->ScreenSize[CurrentLods - 1].Default;
+
 	// One keep-factor per generated LOD, validated before any mutation so a
 	// rejected call leaves the mesh untouched.
 	TArray<double> KeepFactors;
@@ -2724,9 +2738,8 @@ TSharedPtr<FJsonValue> FAssetHandlers::AutoGenerateLods(const TSharedPtr<FJsonOb
 	}
 	else
 	{
-		// A single number applies to every generated LOD. Absent, the LOD0
-		// triangle budget halves every step - 0.5, then 0.25, then 0.125 -
-		// so the generated chain stays strictly descending.
+		// A single number applies to every generated LOD. Absent, the
+		// factors are derived below once the LOD0 triangle count is known.
 		double Single = 0.0;
 		if (Params->TryGetNumberField(TEXT("keepFractions"), Single))
 		{
@@ -2734,13 +2747,6 @@ TSharedPtr<FJsonValue> FAssetHandlers::AutoGenerateLods(const TSharedPtr<FJsonOb
 			for (int32 Step = 0; Step < GeneratedCount; ++Step)
 			{
 				KeepFactors.Add(Single);
-			}
-		}
-		else
-		{
-			for (int32 Step = 0; Step < GeneratedCount; ++Step)
-			{
-				KeepFactors.Add(FMath::Pow(0.5, Step + 1));
 			}
 		}
 	}
@@ -2761,6 +2767,16 @@ TSharedPtr<FJsonValue> FAssetHandlers::AutoGenerateLods(const TSharedPtr<FJsonOb
 	if (BaseTriangles <= 0)
 	{
 		return MCPError(TEXT("LOD0 has no triangles to generate LODs from"));
+	}
+
+	// Default chain: half of the last existing LOD, then half of that.
+	if (KeepFactors.Num() == 0)
+	{
+		const double LastFraction = static_cast<double>(LastTriangles) / static_cast<double>(BaseTriangles);
+		for (int32 Step = 0; Step < GeneratedCount; ++Step)
+		{
+			KeepFactors.Add(LastFraction * FMath::Pow(0.5, Step + 1));
+		}
 	}
 
 	FGeometryScriptSimplifyMeshOptions SimplifyOptions;
@@ -2785,7 +2801,15 @@ TSharedPtr<FJsonValue> FAssetHandlers::AutoGenerateLods(const TSharedPtr<FJsonOb
 		// lists to write into.
 		FStaticMeshAttributes(Generated).Register();
 		FDynamicMeshToMeshDescription().Convert(&Working->GetMeshRef(), Generated);
-		GeneratedTriangles.Add(Working->GetTriangleCount());
+		const int32 ResultTriangles = Working->GetTriangleCount();
+		const int32 PreviousTriangles = Step == 0 ? LastTriangles : GeneratedTriangles.Last();
+		if (ResultTriangles >= PreviousTriangles)
+		{
+			return MCPError(FString::Printf(
+				TEXT("LOD %d would keep %d triangles, not fewer than the %d of LOD %d: with UV seams locked the simplifier cannot reduce this mesh further (target was %d). Nothing was written."),
+				CurrentLods + Step, ResultTriangles, PreviousTriangles, CurrentLods + Step - 1, TargetTriangles));
+		}
+		GeneratedTriangles.Add(ResultTriangles);
 		GeneratedDescriptions.Add(MoveTemp(Generated));
 	}
 
@@ -2805,7 +2829,7 @@ TSharedPtr<FJsonValue> FAssetHandlers::AutoGenerateLods(const TSharedPtr<FJsonOb
 			return MCPError(FString::Printf(TEXT("Failed to attach the generated mesh description to LOD %d"), LodIndex));
 		}
 		Mesh->CommitMeshDescription(LodIndex);
-		Mesh->GetSourceModel(LodIndex).ScreenSize = FMath::Pow(0.5f, static_cast<float>(LodIndex));
+		Mesh->GetSourceModel(LodIndex).ScreenSize = LastScreenSize * FMath::Pow(0.5f, static_cast<float>(GeneratedIndex + 1));
 	}
 	Mesh->PostEditChange();
 	Mesh->MarkPackageDirty();
