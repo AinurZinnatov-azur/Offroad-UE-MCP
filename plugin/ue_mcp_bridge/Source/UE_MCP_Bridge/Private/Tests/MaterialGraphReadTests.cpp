@@ -20,6 +20,7 @@
 #include "Handlers/MaterialHandlers.h"
 #include "Misc/AutomationTest.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialExpressionNamedReroute.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 
@@ -412,6 +413,134 @@ bool FMaterialGraphReadTraceParameterTest::RunTest(const FString& Parameters)
 			FString Error;
 			TestTrue(TEXT("error text present"), Result->TryGetStringField(TEXT("error"), Error));
 			TestTrue(TEXT("error lists available parameters"), Error.Contains(TEXT("Rough")));
+		}
+	}
+
+	MaterialGraphReadFixture::CleanupTestGraphMaterial(Material);
+	return true;
+}
+
+// ---------------------------------------------------------------------------
+// UE.MCP.Material.GraphRead.TraceReroute
+// ---------------------------------------------------------------------------
+
+// The named-reroute regression: a usage is linked to its declaration by
+// reference (Usage->Declaration), not by an input edge, so an input-edge walk
+// stops at the declaration and the parameter reported no paths past it. Both
+// trace_material_parameter and get_material_connection_graph must cross the
+// declaration -> usage hop; the connection row spells it with the toInput
+// value "declaration", since a usage has no input pin.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMaterialGraphReadTraceRerouteTest,
+	"UE.MCP.Material.GraphRead.TraceReroute",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMaterialGraphReadTraceRerouteTest::RunTest(const FString& Parameters)
+{
+	UMaterial* Material = MaterialGraphReadFixture::CreateTestGraphMaterial(TEXT("M_GraphReadTraceReroute"));
+	TestNotNull(TEXT("fixture material created"), Material);
+	if (!Material)
+	{
+		return true;
+	}
+
+	// Rough -> RerouteDecl -> RerouteUsage -> <Specular>. The usage hangs off
+	// the declaration by reference; the Specular slot stays free in the fixture.
+	UMaterialExpressionNamedRerouteDeclaration* Declaration =
+		NewObject<UMaterialExpressionNamedRerouteDeclaration>(Material, TEXT("RerouteDecl"));
+	UMaterialExpressionNamedRerouteUsage* Usage =
+		NewObject<UMaterialExpressionNamedRerouteUsage>(Material, TEXT("RerouteUsage"));
+	TestNotNull(TEXT("declaration created"), Declaration);
+	TestNotNull(TEXT("usage created"), Usage);
+	if (!Declaration || !Usage)
+	{
+		MaterialGraphReadFixture::CleanupTestGraphMaterial(Material);
+		return true;
+	}
+	Material->GetExpressionCollection().AddExpression(Declaration);
+	Material->GetExpressionCollection().AddExpression(Usage);
+
+	UMaterialExpression* Rough = nullptr;
+	for (UMaterialExpression* Expression : Material->GetExpressions())
+	{
+		const UMaterialExpressionScalarParameter* Parameter = Cast<UMaterialExpressionScalarParameter>(Expression);
+		if (Parameter && Parameter->ParameterName.ToString().Equals(TEXT("Rough")))
+		{
+			Rough = Expression;
+			break;
+		}
+	}
+	TestNotNull(TEXT("Rough parameter present"), Rough);
+	if (!Rough)
+	{
+		MaterialGraphReadFixture::CleanupTestGraphMaterial(Material);
+		return true;
+	}
+
+	Declaration->GetInput(0)->Connect(0, Rough);
+	Usage->Declaration = Declaration;
+	Usage->DeclarationGuid = Declaration->VariableGuid;
+	Material->GetEditorOnlyData()->Specular.Connect(0, Usage);
+
+	FMCPHandlerRegistry Registry;
+	FMaterialHandlers::RegisterHandlers(Registry);
+
+	// trace_material_parameter: Rough must reach both <Roughness> (through
+	// Multiply) and <Specular> (through the declaration and the usage).
+	{
+		TSharedPtr<FJsonObject> Request = GraphRequest(Material);
+		Request->SetStringField(TEXT("parameterName"), TEXT("Rough"));
+		const TSharedPtr<FJsonObject> Result = RunAction(this, Registry, TEXT("trace_material_parameter"), Request);
+		if (Result)
+		{
+			TestTrue(TEXT("trace Rough succeeds"), SuccessFlag(Result));
+			const TArray<TSharedPtr<FJsonValue>> Paths = ArrayField(Result, TEXT("paths"));
+			TestEqual(TEXT("Rough has two paths"), Paths.Num(), 2);
+
+			const TArray<TSharedPtr<FJsonValue>> Outputs = ArrayField(Result, TEXT("outputs"));
+			bool bSpecular = false;
+			for (const TSharedPtr<FJsonValue>& Value : Outputs)
+			{
+				FString Property;
+				if (Value.IsValid() && Value->TryGetString(Property))
+				{
+					bSpecular = bSpecular || Property.Equals(TEXT("Specular"));
+				}
+			}
+			TestTrue(TEXT("outputs contain Specular"), bSpecular);
+
+			bool bReroutePath = false;
+			for (const TSharedPtr<FJsonValue>& PathValue : Paths)
+			{
+				const TArray<TSharedPtr<FJsonValue>>* Hops = nullptr;
+				FString Hop0, Hop1, Hop2, Hop3;
+				if (PathValue.IsValid() && PathValue->TryGetArray(Hops) && Hops && Hops->Num() == 4 &&
+					(*Hops)[0]->TryGetString(Hop0) && Hop0.Equals(TEXT("Rough")) &&
+					(*Hops)[1]->TryGetString(Hop1) && Hop1.Equals(TEXT("RerouteDecl")) &&
+					(*Hops)[2]->TryGetString(Hop2) && Hop2.Equals(TEXT("RerouteUsage")) &&
+					(*Hops)[3]->TryGetString(Hop3) && Hop3.Equals(TEXT("<Specular>")))
+				{
+					bReroutePath = true;
+				}
+			}
+			TestTrue(TEXT("reroute path Rough -> RerouteDecl -> RerouteUsage -> <Specular>"), bReroutePath);
+		}
+	}
+
+	// get_material_connection_graph: the declaration -> usage reference edge
+	// appears as a row (toInput "declaration"), so the graph stays connected.
+	{
+		const TSharedPtr<FJsonObject> Result = RunAction(this, Registry, TEXT("get_material_connection_graph"), GraphRequest(Material));
+		if (Result)
+		{
+			TestTrue(TEXT("reroute connection graph succeeds"), SuccessFlag(Result));
+			const TArray<TSharedPtr<FJsonValue>> Connections = ArrayField(Result, TEXT("connections"));
+			// The fixture's six rows plus Rough -> RerouteDecl ("Input"),
+			// RerouteDecl -> RerouteUsage ("declaration"), RerouteUsage -> <Specular>.
+			TestEqual(TEXT("reroute graph row count"), Connections.Num(), 9);
+			HasRow(this, Connections, TEXT("Rough"), TEXT("RerouteDecl"), TEXT("Input"));
+			HasRow(this, Connections, TEXT("RerouteDecl"), TEXT("RerouteUsage"), TEXT("declaration"));
+			HasRow(this, Connections, TEXT("RerouteUsage"), TEXT("<Specular>"), TEXT("Specular"));
 		}
 	}
 

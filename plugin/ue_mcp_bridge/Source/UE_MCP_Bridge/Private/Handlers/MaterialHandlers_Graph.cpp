@@ -21,6 +21,7 @@
 #include "Materials/MaterialExpressionMultiply.h"
 #include "Materials/MaterialExpressionAdd.h"
 #include "Materials/MaterialExpressionLinearInterpolate.h"
+#include "Materials/MaterialExpressionNamedReroute.h"
 #include "Materials/MaterialExpressionParameter.h"
 #include "Materials/MaterialExpressionTextureSampleParameter.h"
 #include "Materials/MaterialFunction.h"
@@ -694,6 +695,22 @@ namespace
 				MCPMaterialTraceDownstream(Material, Expr, OutputEntries, OnPath, CurrentPath, OutPaths, MaxDepth);
 			}
 		}
+		// A NamedRerouteDeclaration's consumers are its NamedRerouteUsage
+		// nodes, linked by reference (Usage->Declaration) rather than by an
+		// input edge, so the input scan above never reaches them. Walk into
+		// every usage bound to this declaration; the usage itself then carries
+		// the path onward as an ordinary node.
+		if (UMaterialExpressionNamedRerouteDeclaration* Declaration = Cast<UMaterialExpressionNamedRerouteDeclaration>(From))
+		{
+			for (UMaterialExpression* Expr : Material->GetExpressions())
+			{
+				UMaterialExpressionNamedRerouteUsage* Usage = Cast<UMaterialExpressionNamedRerouteUsage>(Expr);
+				if (Usage && Usage->Declaration == Declaration && !OnPath.Contains(Expr))
+				{
+					MCPMaterialTraceDownstream(Material, Expr, OutputEntries, OnPath, CurrentPath, OutPaths, MaxDepth);
+				}
+			}
+		}
 		for (const FMCPMaterialOutputEntry& Entry : OutputEntries)
 		{
 			const FExpressionInput* Input = Material->GetExpressionInputForProperty(Entry.Property);
@@ -744,6 +761,20 @@ TSharedPtr<FJsonValue> FMaterialHandlers::GetMaterialConnectionGraph(const TShar
 			Connections.Add(MakeShared<FJsonValueObject>(MCPMaterialConnectionRow(
 				Input->Expression, Input->OutputIndex,
 				MCPMaterialExprDisplayName(Expr), Expr->GetInputName(i).ToString())));
+		}
+	}
+	// A NamedRerouteDeclaration links to its NamedRerouteUsage nodes by
+	// reference (Usage->Declaration), not by an input edge; without these rows
+	// the graph splits into islands at every reroute. toInput "declaration"
+	// names the reference edge - a usage has no input pin.
+	for (const UMaterialExpression* Expr : Material->GetExpressions())
+	{
+		const UMaterialExpressionNamedRerouteUsage* Usage = Cast<UMaterialExpressionNamedRerouteUsage>(Expr);
+		UMaterialExpressionNamedRerouteDeclaration* Declaration = Usage ? Usage->Declaration : nullptr;
+		if (Usage && Declaration)
+		{
+			Connections.Add(MakeShared<FJsonValueObject>(MCPMaterialConnectionRow(
+				Declaration, 0, MCPMaterialExprDisplayName(Usage), TEXT("declaration"))));
 		}
 	}
 	for (const FMCPMaterialOutputEntry& Entry : GetMaterialOutputEntries())
@@ -1449,6 +1480,10 @@ TSharedPtr<FJsonValue> FMaterialHandlers::ReplaceMaterialExpression(const TShare
 
 	// What consumed the old expression: other expressions' inputs, and the
 	// material output slots (bMaterialOutput, where the wiring path differs).
+	// ConsumerInputIndex is what the reconnect uses: a pin name alone is not
+	// always resolvable (GetShortenPinName maps "Input" to none, which hides
+	// the pin on NamedRerouteDeclaration and friends), while the index reaches
+	// the same FExpressionInput the engine helper would.
 	struct FRecordedConsumer
 	{
 		FString PinName;
@@ -1457,6 +1492,7 @@ TSharedPtr<FJsonValue> FMaterialHandlers::ReplaceMaterialExpression(const TShare
 		UMaterialExpression* Consumer; // null for a material output slot
 		EMaterialProperty Property;    // MP_MAX when Consumer is set
 		bool bMaterialOutput;
+		int32 ConsumerInputIndex;      // INDEX_NONE for a material output slot
 	};
 	TArray<FRecordedConsumer> OldConsumers;
 	TMap<int32, FString> OldOutputNames;
@@ -1486,7 +1522,7 @@ TSharedPtr<FJsonValue> FMaterialHandlers::ReplaceMaterialExpression(const TShare
 			}
 			const FString* OutputName = OldOutputNames.Find(Input->OutputIndex);
 			OldConsumers.Add({Expr->GetInputName(i).ToString(), Input->OutputIndex,
-				OutputName ? *OutputName : FString(), Expr, MP_MAX, false});
+				OutputName ? *OutputName : FString(), Expr, MP_MAX, false, i});
 		}
 	}
 	for (const FMCPMaterialOutputEntry& Entry : GetMaterialOutputEntries())
@@ -1496,7 +1532,7 @@ TSharedPtr<FJsonValue> FMaterialHandlers::ReplaceMaterialExpression(const TShare
 		{
 			const FString* OutputName = OldOutputNames.Find(Input->OutputIndex);
 			OldConsumers.Add({Entry.Name, Input->OutputIndex,
-				OutputName ? *OutputName : FString(), nullptr, Entry.Property, true});
+				OutputName ? *OutputName : FString(), nullptr, Entry.Property, true, INDEX_NONE});
 		}
 	}
 
@@ -1659,8 +1695,15 @@ TSharedPtr<FJsonValue> FMaterialHandlers::ReplaceMaterialExpression(const TShare
 		bool bReconnected = false;
 		if (Rec.Consumer)
 		{
-			bReconnected = UMaterialEditingLibrary::ConnectMaterialExpressions(
-				NewExpression, NewOutputName, Rec.Consumer, Rec.PinName);
+			// Same FExpressionInput the engine helper would resolve, reached by
+			// the recorded index: ConnectMaterialExpressions looks the pin up
+			// by name through GetShortenPinName, which drops names like "Input"
+			// to none and misses the reroute declaration's pin entirely.
+			if (FExpressionInput* Input = Rec.Consumer->GetInput(Rec.ConsumerInputIndex))
+			{
+				Input->Connect(NewOutputIndex, NewExpression);
+				bReconnected = true;
+			}
 		}
 		else
 		{

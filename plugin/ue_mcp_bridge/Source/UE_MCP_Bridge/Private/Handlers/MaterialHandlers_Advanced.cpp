@@ -549,7 +549,15 @@ TSharedPtr<FJsonValue> FMaterialHandlers::ListMaterialInstances(const TSharedPtr
 	}
 
 	// Existence check without loading: the registry must know the object.
-	const FAssetData RootData = AssetRegistry->GetAssetByObjectPath(FSoftObjectPath(AssetPath));
+	// A package path ("/Game/Foo/M_Bar", no object name) indexes the Package
+	// entry, not the material, so complete it to the object path the way
+	// LoadAssetByPath does for the other material actions.
+	FString ObjectPath = AssetPath;
+	if (!ObjectPath.Contains(TEXT(".")))
+	{
+		ObjectPath = FString::Printf(TEXT("%s.%s"), *ObjectPath, *FPackageName::GetShortName(ObjectPath));
+	}
+	const FAssetData RootData = AssetRegistry->GetAssetByObjectPath(FSoftObjectPath(ObjectPath));
 	if (!RootData.IsValid())
 	{
 		return MCPError(FString::Printf(

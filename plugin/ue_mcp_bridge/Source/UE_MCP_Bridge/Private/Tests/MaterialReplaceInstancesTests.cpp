@@ -26,6 +26,7 @@
 #include "Materials/MaterialInstanceConstant.h"
 #include "Materials/MaterialExpressionAdd.h"
 #include "Materials/MaterialExpressionMultiply.h"
+#include "Materials/MaterialExpressionNamedReroute.h"
 #include "Materials/MaterialExpressionVectorParameter.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetRegistry/IAssetRegistry.h"
@@ -288,6 +289,88 @@ bool FMaterialReplaceInstancesReplaceTest::RunTest(const FString& Parameters)
 }
 
 // ---------------------------------------------------------------------------
+// UE.MCP.Material.ReplaceInstances.ReplaceReroute
+// ---------------------------------------------------------------------------
+
+// The NamedRerouteDeclaration consumer: its only input pin is named "Input",
+// and MaterialEditingLibrary's by-name lookup shortens that pin name to none
+// (UMaterialGraphNode::GetShortenPinName), so reconnecting the consumer by
+// name failed and the declaration went unwired. The consumer must be
+// reconnected at its recorded input index instead.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FMaterialReplaceInstancesReplaceRerouteTest,
+	"UE.MCP.Material.ReplaceInstances.ReplaceReroute",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMaterialReplaceInstancesReplaceRerouteTest::RunTest(const FString& Parameters)
+{
+	UMaterial* Material = MaterialGraphReadFixture::CreateTestGraphMaterial(TEXT("M_ReplaceReroute"));
+	TestNotNull(TEXT("fixture material created"), Material);
+	if (!Material)
+	{
+		return true;
+	}
+
+	// Multiply feeds a NamedRerouteDeclaration alongside its fixture wiring
+	// (Rough and HalfConstant inputs, the Roughness output slot).
+	UMaterialExpression* Multiply = ReplaceExprByObjectName(Material, TEXT("Multiply"));
+	UMaterialExpressionNamedRerouteDeclaration* Declaration =
+		NewObject<UMaterialExpressionNamedRerouteDeclaration>(Material, TEXT("RerouteDecl"));
+	TestNotNull(TEXT("Multiply present"), Multiply);
+	TestNotNull(TEXT("declaration created"), Declaration);
+	if (!Multiply || !Declaration)
+	{
+		MaterialGraphReadFixture::CleanupTestGraphMaterial(Material);
+		return true;
+	}
+	Material->GetExpressionCollection().AddExpression(Declaration);
+	FExpressionInput* DeclarationInput = Declaration->GetInput(0);
+	TestNotNull(TEXT("declaration input present"), DeclarationInput);
+	if (!DeclarationInput)
+	{
+		MaterialGraphReadFixture::CleanupTestGraphMaterial(Material);
+		return true;
+	}
+	DeclarationInput->Connect(0, Multiply);
+
+	FMCPHandlerRegistry Registry;
+	FMaterialHandlers::RegisterHandlers(Registry);
+
+	{
+		TSharedPtr<FJsonObject> Request = MakeShared<FJsonObject>();
+		Request->SetStringField(TEXT("assetPath"), Material->GetPathName());
+		Request->SetStringField(TEXT("expressionName"), TEXT("Multiply"));
+		Request->SetStringField(TEXT("newClass"), TEXT("Add"));
+
+		const TSharedPtr<FJsonObject> Result = RunAction(this, Registry, TEXT("replace_material_expression"), Request);
+		if (Result)
+		{
+			TestTrue(TEXT("replace succeeds"), SuccessFlag(Result));
+			// Multiply's three fixture links plus the declaration input.
+			TestEqual(TEXT("reconnected rows"), ArrayField(Result, TEXT("reconnected")).Num(), 4);
+			TestEqual(TEXT("no failed rows"), ArrayField(Result, TEXT("failed")).Num(), 0);
+		}
+
+		UMaterialExpressionAdd* Add = FindExpressionOfClass<UMaterialExpressionAdd>(Material);
+		TestNotNull(TEXT("Add expression in the graph"), Add);
+		if (Add)
+		{
+			FExpressionInput* Rewired = Declaration->GetInput(0);
+			TestNotNull(TEXT("declaration input present after replace"), Rewired);
+			if (Rewired)
+			{
+				TestTrue(TEXT("declaration input points at the replacement"),
+					Rewired->Expression == static_cast<UMaterialExpression*>(Add));
+				TestEqual(TEXT("declaration input keeps the output index"), Rewired->OutputIndex, 0);
+			}
+		}
+	}
+
+	MaterialGraphReadFixture::CleanupTestGraphMaterial(Material);
+	return true;
+}
+
+// ---------------------------------------------------------------------------
 // UE.MCP.Material.ReplaceInstances.Instances
 // ---------------------------------------------------------------------------
 
@@ -466,6 +549,27 @@ bool FMaterialReplaceInstancesListTest::RunTest(const FString& Parameters)
 			TestTrue(TEXT("boundary list succeeds"), SuccessFlag(Tail));
 			TestEqual(TEXT("boundary page is empty"), ArrayField(Tail, TEXT("instances")).Num(), 0);
 			TestFalse(TEXT("boundary hasMore false"), BoolField(Tail, TEXT("hasMore")));
+		}
+
+		// The package-path spelling ("/Game/Foo/M_Bar", no object name) is the
+		// form the other material actions accept: the same listing must come
+		// back, and the response echoes the resolved object path.
+		const int32 DotIndex = CandidatePath.Find(TEXT("."), ESearchCase::CaseSensitive);
+		TestTrue(TEXT("candidate path is an object path"), DotIndex != INDEX_NONE);
+		if (DotIndex != INDEX_NONE)
+		{
+			TSharedPtr<FJsonObject> PackageRequest = MakeShared<FJsonObject>();
+			PackageRequest->SetStringField(TEXT("assetPath"), CandidatePath.Left(DotIndex));
+			const TSharedPtr<FJsonObject> PackageResult = RunAction(this, Registry, TEXT("list_material_instances"), PackageRequest);
+			if (PackageResult)
+			{
+				TestTrue(TEXT("package-path list succeeds"), SuccessFlag(PackageResult));
+				TestEqual(TEXT("package path finds the same instances"),
+					NumberField(PackageResult, TEXT("totalMatched")), TotalMatched);
+				FString EchoedPath;
+				TestTrue(TEXT("package path echoes the object path"),
+					PackageResult->TryGetStringField(TEXT("assetPath"), EchoedPath) && EchoedPath.Equals(CandidatePath));
+			}
 		}
 	}
 
