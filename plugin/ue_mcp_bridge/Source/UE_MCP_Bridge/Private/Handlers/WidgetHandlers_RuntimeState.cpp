@@ -1,6 +1,7 @@
 #include "WidgetHandlers.h"
 
 #include "HandlerUtils.h"
+#include "Handlers/WidgetInteractiveHelpers_Internal.h"
 #include "JsonSerializer.h"
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetTree.h"
@@ -228,5 +229,86 @@ TSharedPtr<FJsonValue> FWidgetHandlers::InspectRuntimeInstances(const TSharedPtr
 	Result->SetArrayField(TEXT("instances"), InstanceResults);
 	Result->SetNumberField(TEXT("matchCount"), TotalMatchCount);
 	Result->SetBoolField(TEXT("truncated"), TotalMatchCount > Matches.Num());
+	return MCPResult(Result);
+}
+
+// ─────────────────────────────────────────────────────────────
+// Clickable-widget dump for driving a live UI: every visible interactive
+// element (button, checkbox, slider, spin box, text entry, combo box) with
+// the ready invoke_runtime_function recipe that presses it. The walk lives
+// in WidgetInteractiveHelpers_Internal.h and is exercised headless by the
+// WidgetInteractiveTests fixtures; the live-owner scan is what needs PIE.
+// ─────────────────────────────────────────────────────────────
+TSharedPtr<FJsonValue> FWidgetHandlers::ListInteractiveWidgets(const TSharedPtr<FJsonObject>& Params)
+{
+	MCP_CHECK_GAME_THREAD();
+
+	// A dump of clickable elements only means something inside a running
+	// session; the editor world holds no gameplay UI. Same play-world rule as
+	// inspect_runtime_instances above.
+	UWorld* World = ResolveWorldFromParams(Params, TEXT("pie"));
+	if (!World || (World->WorldType != EWorldType::PIE && World->WorldType != EWorldType::Game))
+	{
+		return MCPError(TEXT("PIE not running - start a session with editor(play_in_editor, pieAction=start) first"));
+	}
+
+	int32 MaxResults = MCPPaging::DefaultLimit;
+	if (TSharedPtr<FJsonValue> Error = MCPOptionalLimit(Params, TEXT("maxResults"), MaxResults))
+	{
+		return Error;
+	}
+	int32 Offset = 0;
+	if (TSharedPtr<FJsonValue> Error = MCPOptionalOffset(Params, TEXT("offset"), Offset))
+	{
+		return Error;
+	}
+
+	TArray<UUserWidget*> Owners;
+	for (TObjectIterator<UUserWidget> It; It; ++It)
+	{
+		UUserWidget* Widget = *It;
+		if (!IsValid(Widget) || Widget->HasAnyFlags(RF_ClassDefaultObject | RF_ArchetypeObject)) continue;
+		if (Widget->GetWorld() != World) continue;
+		Owners.Add(Widget);
+	}
+	Owners.Sort([](const UUserWidget& A, const UUserWidget& B)
+	{
+		return A.GetPathName() < B.GetPathName();
+	});
+
+	TArray<UEMCPWidgetInteractive::FInteractiveHit> Hits;
+	for (UUserWidget* Owner : Owners)
+	{
+		// CollectInteractiveWidgets drops the whole widget when anything above
+		// it is hidden, so an off-screen menu contributes no rows.
+		UEMCPWidgetInteractive::CollectInteractiveWidgets(Owner, Hits);
+	}
+	Hits.Sort([](const UEMCPWidgetInteractive::FInteractiveHit& A, const UEMCPWidgetInteractive::FInteractiveHit& B)
+	{
+		const FString PathA = A.Widget->GetPathName();
+		const FString PathB = B.Widget->GetPathName();
+		if (PathA != PathB) return PathA < PathB;
+		return A.Owner->GetPathName() < B.Owner->GetPathName();
+	});
+
+	const int32 TotalCount = Hits.Num();
+	TArray<TSharedPtr<FJsonValue>> Widgets;
+	const int32 End = FMath::Clamp(Offset + MaxResults, 0, TotalCount);
+	for (int32 Index = Offset; Index < End; ++Index)
+	{
+		Widgets.Add(MakeShared<FJsonValueObject>(UEMCPWidgetInteractive::SerializeInteractiveHit(Hits[Index])));
+	}
+
+	auto Result = MCPSuccess();
+	Result->SetStringField(TEXT("worldName"), World->GetName());
+	Result->SetStringField(TEXT("netMode"), DescribePIENetMode(World));
+	const int32 PIEInstance = WidgetRuntimeState::ResolvePIEInstance(World);
+	if (PIEInstance != INDEX_NONE) Result->SetNumberField(TEXT("pieInstance"), PIEInstance);
+	Result->SetArrayField(TEXT("widgets"), Widgets);
+	Result->SetNumberField(TEXT("interactiveCount"), TotalCount);
+	Result->SetNumberField(TEXT("returnedCount"), Widgets.Num());
+	Result->SetNumberField(TEXT("offset"), Offset);
+	Result->SetNumberField(TEXT("maxResults"), MaxResults);
+	Result->SetBoolField(TEXT("truncated"), Offset + Widgets.Num() < TotalCount);
 	return MCPResult(Result);
 }

@@ -41,7 +41,8 @@ const ASSET_ACTIONS = [
  */
 const NON_ASSET_ACTIONS = [
   "list", "list_classes", "list_runtime", "get_runtime", "get_runtime_delegates",
-  "invoke_runtime_function", "inspect_runtime_instances", "extract_subtree",
+  "invoke_runtime_function", "inspect_runtime_instances", "list_interactive",
+  "extract_subtree",
 ];
 
 describe("widget category parameter contract", () => {

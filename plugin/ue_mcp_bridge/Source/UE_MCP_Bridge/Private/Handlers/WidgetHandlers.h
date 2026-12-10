@@ -133,6 +133,10 @@ private:
 	// Read selected reflected properties from every matching live widget instance.
 	// Unlike GetRuntimeWidget, this never silently selects the first class match.
 	static TSharedPtr<FJsonValue> InspectRuntimeInstances(const TSharedPtr<FJsonObject>& Params);
+	// List every visible clickable element of the live UI (buttons, checkboxes,
+	// sliders, text entry, combo boxes) with the ready invoke_runtime_function
+	// recipe that presses it.
+	static TSharedPtr<FJsonValue> ListInteractiveWidgets(const TSharedPtr<FJsonObject>& Params);
 	// #161: Runtime delegate inspection
 	static TSharedPtr<FJsonValue> GetRuntimeDelegates(const TSharedPtr<FJsonObject>& Params);
 	// #602: instantiate a WidgetBlueprint into the live PIE viewport.
