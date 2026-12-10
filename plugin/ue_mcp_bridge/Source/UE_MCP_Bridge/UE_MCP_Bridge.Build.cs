@@ -46,6 +46,10 @@ public class UE_MCP_Bridge : ModuleRules
 	// handlers also pull in GeometryScriptingCore, GeometryFramework and
 	// MeshConversion; GeometryCore arrives as a public dependency of
 	// GeometryFramework.
+	// Private/Handlers/EditorHandlers_PIEInput.cpp and
+	// Private/Tests/PIEInputTests.cpp (plus the
+	// PIEInputHelpers_Internal.h header they share with
+	// EditorHandlers.cpp): same reason.
 	public UE_MCP_Bridge(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = ModuleRules.PCHUsageMode.UseExplicitOrSharedPCHs;
@@ -66,6 +70,9 @@ public class UE_MCP_Bridge : ModuleRules
 			new string[]
 			{
 				"AIModule",
+				// IPlatformInputDeviceMapper: the PIE input actions stamp the
+				// controller's input device onto every injected event.
+				"ApplicationCore",
 				"MessageLog",
 				"AnimationBlueprintLibrary",
 				"AnimGraph",

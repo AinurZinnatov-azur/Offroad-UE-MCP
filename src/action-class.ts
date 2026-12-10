@@ -82,6 +82,9 @@ const MUTATE_VERBS: ReadonlySet<string> = new Set<string>([
   "swap",
   "install", "uninstall", "restore", "revert", "activate", "deactivate",
   "trigger", "emit", "send", "post", "publish", "upload", "convert", "promote",
+  // Injects/releases simulated input into a running PIE session: the
+  // session's input state changes even though no file or asset does.
+  "inject", "release",
   "mark", "dirty", "refresh", "trim", "crop", "resize", "rotate", "translate",
   "transform", "split", "recombine", "merge", "patch", "seek", "mute", "unmute",
   // Verbs that no native action name uses on its own. Every one of these names

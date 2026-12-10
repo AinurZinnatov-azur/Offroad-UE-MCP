@@ -2,6 +2,7 @@
 #include "DialogHandlers.h"
 #include "HandlerRegistry.h"
 #include "HandlerUtils.h"
+#include "PIEInputHelpers_Internal.h"
 
 #include "MessageLogModule.h"
 #include "IMessageLogListing.h"
@@ -249,6 +250,14 @@ void FEditorHandlers::RegisterHandlers(FMCPHandlerRegistry& Registry)
 	Registry.RegisterHandler(TEXT("list_dirty_packages"), &ListDirtyPackages);
 	Registry.RegisterHandler(TEXT("request_editor_shutdown"), &RequestEditorShutdown);
 	Registry.RegisterHandler(TEXT("list_pie_instances"), &ListPIEInstances);
+	// PIE input injection. The hold/release registries re-apply input on the
+	// core ticker, so the PIE-end delegate must empty them or a session that
+	// ends mid-hold would keep injecting into (or hold stale pointers on) a
+	// torn-down world. Idempotent: binds once per process.
+	UEMCPPieInput::EnsurePieEndHook();
+	Registry.RegisterHandler(TEXT("pie_inject_key"), &PieInjectKey);
+	Registry.RegisterHandler(TEXT("pie_inject_input_action"), &PieInjectInputAction);
+	Registry.RegisterHandler(TEXT("pie_release_input"), &PieReleaseInput);
 	Registry.RegisterHandler(TEXT("invoke_object_function"), &InvokeObjectFunction);
 	Registry.RegisterHandlerWithTimeout(TEXT("invoke_object_functions"), &InvokeObjectFunctions, 300.0f);
 	Registry.RegisterHandler(TEXT("get_object_properties"), &GetObjectProperties);
