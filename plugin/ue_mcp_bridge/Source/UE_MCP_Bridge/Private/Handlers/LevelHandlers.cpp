@@ -175,6 +175,13 @@ void FLevelHandlers::RegisterHandlers(FMCPHandlerRegistry& Registry)
 	Registry.RegisterHandler(TEXT("duplicate_actor"), &DuplicateActor);
 	Registry.RegisterHandler(TEXT("align_actors"), &AlignActors);
 	Registry.RegisterHandler(TEXT("randomize_transforms"), &RandomizeTransforms);
+	// Spatial queries (adapted from Monolith): read-only world queries with the
+	// same 100/500 list limits as the other list actions.
+	Registry.RegisterHandler(TEXT("multi_line_trace"), &MultiLineTrace);
+	Registry.RegisterHandler(TEXT("overlap_query"), &OverlapQuery);
+	Registry.RegisterHandler(TEXT("nearest_actors"), &NearestActors);
+	Registry.RegisterHandler(TEXT("get_actors_in_volume"), &GetActorsInVolume);
+	Registry.RegisterHandler(TEXT("measure_distance"), &MeasureDistance);
 }
 
 TSharedPtr<FJsonValue> FLevelHandlers::GetOutliner(const TSharedPtr<FJsonObject>& Params)
@@ -1908,7 +1915,14 @@ TSharedPtr<FJsonValue> FLevelHandlers::GetActorsByClass(const TSharedPtr<FJsonOb
 		}
 	}
 
-	TArray<TSharedPtr<FJsonValue>> Out;
+	// Optional narrowing beyond the class: keep only actors carrying a given
+	// tag, or whose label / internal name matches a wildcard ("Tree*"). Both
+	// are filters on the same match set as class, so a miss narrows rather
+	// than changes what "match" means.
+	const FString TagFilter = OptionalString(Params, TEXT("tag"));
+	const FString LabelFilter = OptionalString(Params, TEXT("labelFilter"));
+
+	TArray<AActor*> Matches;
 	for (TActorIterator<AActor> It(World); It; ++It)
 	{
 		AActor* A = *It;
@@ -1917,26 +1931,47 @@ TSharedPtr<FJsonValue> FLevelHandlers::GetActorsByClass(const TSharedPtr<FJsonOb
 		const bool bMatch = TargetClass
 			? A->GetClass()->IsChildOf(TargetClass)
 			: (CName == ClassName || (A->GetClass()->IsChildOf(AActor::StaticClass()) && CName.Contains(ClassName)));
-		if (bMatch)
+		if (!bMatch) continue;
+		if (!TagFilter.IsEmpty() && !A->Tags.Contains(FName(*TagFilter))) continue;
+		if (!LabelFilter.IsEmpty() &&
+			!A->GetActorLabel().MatchesWildcard(LabelFilter, ESearchCase::IgnoreCase) &&
+			!A->GetName().MatchesWildcard(LabelFilter, ESearchCase::IgnoreCase))
 		{
-			TSharedPtr<FJsonObject> E = MakeShared<FJsonObject>();
-			E->SetStringField(TEXT("label"), A->GetActorLabel());
-			E->SetStringField(TEXT("class"), CName);
-			E->SetStringField(TEXT("path"), A->GetPathName());
-			if (bIncludeTransforms)
-			{
-				const FTransform Xf = A->GetActorTransform();
-				E->SetObjectField(TEXT("location"), MCPVec3ToJsonObject(Xf.GetLocation()));
-				E->SetObjectField(TEXT("rotation"), MCPRotatorToJsonObject(Xf.Rotator()));
-				E->SetObjectField(TEXT("scale"), MCPVec3ToJsonObject(Xf.GetScale3D()));
-			}
-			Out.Add(MakeShared<FJsonValueObject>(E));
+			continue;
 		}
+		Matches.Add(A);
+	}
+
+	int32 Limit = MCPPaging::DefaultLimit;
+	if (auto Err = MCPOptionalLimit(Params, TEXT("maxResults"), Limit)) return Err;
+	int32 Offset = 0;
+	if (auto Err = MCPOptionalOffset(Params, TEXT("offset"), Offset)) return Err;
+
+	TArray<TSharedPtr<FJsonValue>> Out;
+	const int32 Begin = FMath::Clamp(Offset, 0, Matches.Num());
+	const int32 End = FMath::Clamp(Offset + Limit, Begin, Matches.Num());
+	for (int32 Index = Begin; Index < End; ++Index)
+	{
+		AActor* A = Matches[Index];
+		TSharedPtr<FJsonObject> E = MakeShared<FJsonObject>();
+		E->SetStringField(TEXT("label"), A->GetActorLabel());
+		E->SetStringField(TEXT("class"), A->GetClass()->GetName());
+		E->SetStringField(TEXT("path"), A->GetPathName());
+		if (bIncludeTransforms)
+		{
+			const FTransform Xf = A->GetActorTransform();
+			E->SetObjectField(TEXT("location"), MCPVec3ToJsonObject(Xf.GetLocation()));
+			E->SetObjectField(TEXT("rotation"), MCPRotatorToJsonObject(Xf.Rotator()));
+			E->SetObjectField(TEXT("scale"), MCPVec3ToJsonObject(Xf.GetScale3D()));
+		}
+		Out.Add(MakeShared<FJsonValueObject>(E));
 	}
 
 	auto Result = MCPSuccess();
 	Result->SetArrayField(TEXT("actors"), Out);
 	Result->SetNumberField(TEXT("count"), Out.Num());
+	Result->SetNumberField(TEXT("total"), Matches.Num());
+	Result->SetBoolField(TEXT("hasMore"), Begin + Limit < Matches.Num());
 	if (bMatchSubclasses && !TargetClass)
 	{
 		Result->SetStringField(TEXT("note"),

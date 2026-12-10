@@ -1126,3 +1126,51 @@ inline FProperty* FindPropertyChecked(
  *  assertion surfaces the bug loudly rather than producing a silent race. */
 #define MCP_CHECK_GAME_THREAD() \
 	checkf(IsInGameThread(), TEXT("MCP handler ran off the game thread - UObject access would be racy"))
+
+// ── List pagination ──────────────────────────────────────────────────────────
+
+namespace MCPPaging
+{
+	/** Every list action caps at 500 entries and defaults to 100, so a caller
+	 *  that forgets maxResults gets a bounded response instead of the whole
+	 *  outliner, and one that asks for the moon gets a clamped page. */
+	constexpr int32 DefaultLimit = 100;
+	constexpr int32 MaxLimit = 500;
+}
+
+/** Parse an optional list-limit parameter (DefaultLimit, hard-capped at
+ *  MaxLimit). Returns an error response for a non-numeric or negative value. */
+inline TSharedPtr<FJsonValue> MCPOptionalLimit(
+	const TSharedPtr<FJsonObject>& Params, const TCHAR* Key, int32& OutLimit)
+{
+	double Value = MCPPaging::DefaultLimit;
+	if (Params->HasField(Key))
+	{
+		if (!Params->TryGetNumberField(Key, Value) || Value < 0.0)
+		{
+			return MCPError(FString::Printf(
+				TEXT("Parameter '%s' must be a non-negative number of entries"), Key));
+		}
+	}
+	OutLimit = static_cast<int32>(FMath::Clamp(Value,
+		0.0, static_cast<double>(MCPPaging::MaxLimit)));
+	return nullptr;
+}
+
+/** Parse an optional page offset. Defaults to 0; returns an error response
+ *  for a non-numeric or negative value. */
+inline TSharedPtr<FJsonValue> MCPOptionalOffset(
+	const TSharedPtr<FJsonObject>& Params, const TCHAR* Key, int32& OutOffset)
+{
+	double Value = 0.0;
+	if (Params->HasField(Key))
+	{
+		if (!Params->TryGetNumberField(Key, Value) || Value < 0.0)
+		{
+			return MCPError(FString::Printf(
+				TEXT("Parameter '%s' must be a non-negative number of entries to skip"), Key));
+		}
+	}
+	OutOffset = static_cast<int32>(FMath::Clamp(Value, 0.0, static_cast<double>(TNumericLimits<int32>::Max())));
+	return nullptr;
+}

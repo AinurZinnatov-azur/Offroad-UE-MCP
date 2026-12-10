@@ -149,6 +149,9 @@ const OVERRIDES: Readonly<Record<string, ActionClass>> = {
   "widget.extract_subtree": "read",
   // Reads whose first segment is not a verb at all.
   "level.line_trace": "read",
+  "level.multi_line_trace": "read",
+  "level.nearest_actors": "read",
+  "level.measure_distance": "read",
   "level.nav_project_point": "read",
   "level.count_actors_by_class": "read",
   "gameplay.project_to_nav": "read",

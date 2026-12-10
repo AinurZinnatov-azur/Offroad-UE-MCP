@@ -32,6 +32,10 @@ public class UE_MCP_Bridge : ModuleRules
 	// Private/Tests/MaterialGraphWriteTests.cpp: same reason.
 	// Private/Handlers/MaterialHandlers_Advanced.cpp (list_material_instances)
 	// and Private/Tests/MaterialReplaceInstancesTests.cpp: same reason.
+	// Private/Handlers/LevelHandlers_Spatial.cpp and
+	// Private/Tests/LevelSpatialTests.cpp (plus the
+	// LevelTraceHelpers_Internal.h header they share with
+	// LevelHandlers_Trace.cpp): same reason.
 	// Private/Handlers/BlueprintHandlers_Pins.cpp and
 	// Private/Tests/BlueprintPinTests.cpp: same reason.
 	// Private/Tests/MeshInspectTests.cpp: same reason.

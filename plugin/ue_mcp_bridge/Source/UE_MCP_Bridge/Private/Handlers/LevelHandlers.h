@@ -134,4 +134,12 @@ private:
 	static TSharedPtr<FJsonValue> DuplicateActor(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> AlignActors(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> RandomizeTransforms(const TSharedPtr<FJsonObject>& Params);
+	// Spatial queries (adapted from Monolith): multi-hit raycast, shape overlaps,
+	// nearest-actor listing, volume membership, point/actor distances. Bodies
+	// live in LevelHandlers_Spatial.cpp.
+	static TSharedPtr<FJsonValue> MultiLineTrace(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> OverlapQuery(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> NearestActors(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> GetActorsInVolume(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> MeasureDistance(const TSharedPtr<FJsonObject>& Params);
 };
