@@ -272,6 +272,10 @@ void FAssetHandlers::RegisterHandlers(FMCPHandlerRegistry& Registry)
 	Registry.RegisterHandler(TEXT("analyze_mesh_quality"), &AnalyzeMeshQuality);
 	Registry.RegisterHandler(TEXT("compare_meshes"), &CompareMeshes);
 	Registry.RegisterHandler(TEXT("get_mesh_vertex_colors"), &GetMeshVertexColors);
+	Registry.RegisterHandler(TEXT("auto_generate_lods"), &AutoGenerateLods);
+	Registry.RegisterHandler(TEXT("set_lod_screen_sizes"), &SetLodScreenSizes);
+	Registry.RegisterHandler(TEXT("copy_lod"), &CopyLod);
+	Registry.RegisterHandler(TEXT("get_lod_section_slots"), &GetLodSectionSlots);
 	Registry.RegisterHandler(TEXT("set_mesh_nav"), &SetMeshNav);
 	Registry.RegisterHandler(TEXT("move_folder"), &MoveFolder);
 	Registry.RegisterHandler(TEXT("create_folder"), &CreateFolder);

@@ -197,6 +197,18 @@ private:
 	// invariant check used before and after geometry and LOD operations.
 	// Returns false when the descriptions cannot be compared element-wise.
 	static bool CompareMeshDescriptionAttributes(FMeshDescription& DescriptionA, FMeshDescription& DescriptionB, FMeshAttributeDiff& OutDiff);
+	// LOD writes that never rewrite LOD0 attributes: generate LODs from
+	// simplified LOD0 geometry, set the LOD switching screen sizes, and copy
+	// one mesh's LOD slot into another. Writes follow the engine's
+	// UStaticMeshEditorSubsystem commit path (source model + committed
+	// description + one PostEditChange rebuild with the mesh's own build
+	// settings); BuildFromMeshDescriptions is deliberately not used.
+	static TSharedPtr<FJsonValue> AutoGenerateLods(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> SetLodScreenSizes(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> CopyLod(const TSharedPtr<FJsonObject>& Params);
+	// Read-only per-LOD section table (material index, triangles, material
+	// path and slot name per section).
+	static TSharedPtr<FJsonValue> GetLodSectionSlots(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> MoveFolder(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> SetMeshNav(const TSharedPtr<FJsonObject>& Params);
 	// #212: create empty content browser folders

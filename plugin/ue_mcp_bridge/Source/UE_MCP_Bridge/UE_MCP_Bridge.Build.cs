@@ -35,6 +35,10 @@ public class UE_MCP_Bridge : ModuleRules
 	// Private/Handlers/BlueprintHandlers_Pins.cpp and
 	// Private/Tests/BlueprintPinTests.cpp: same reason.
 	// Private/Tests/MeshInspectTests.cpp: same reason.
+	// Private/Tests/MeshLodTests.cpp: same reason. The LOD and geometry
+	// handlers also pull in GeometryScriptingCore, GeometryFramework and
+	// MeshConversion; GeometryCore arrives as a public dependency of
+	// GeometryFramework.
 	public UE_MCP_Bridge(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = ModuleRules.PCHUsageMode.UseExplicitOrSharedPCHs;
@@ -77,6 +81,8 @@ public class UE_MCP_Bridge : ModuleRules
 				"EnhancedInput",
 				"Foliage",
 				"GameProjectGeneration",
+				"GeometryFramework",
+				"GeometryScriptingCore",
 				"HTTP",
 				"ImageWrapper",
 				"InputCore",
@@ -90,6 +96,7 @@ public class UE_MCP_Bridge : ModuleRules
 				"MovieScene",
 				"MovieSceneTracks",
 				"MeshDescription",
+				"MeshConversion",
 				"NavigationSystem",
 				"Niagara",
 				"NiagaraEditor",

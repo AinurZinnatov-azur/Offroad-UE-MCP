@@ -41,6 +41,15 @@
 #include "MeshDescription.h"
 #include "MeshAttributes.h"
 #include "StaticMeshAttributes.h"
+// LOD generation and copying: the GeometryScript simplifier runs as a local
+// calculator on a transient UDynamicMesh (never through CopyMeshToStaticMesh)
+// and the FMeshDescription <-> FDynamicMesh3 converters come from
+// MeshConversion. The resulting descriptions attach to the mesh through the
+// engine's own commit path, not BuildFromMeshDescriptions.
+#include "UDynamicMesh.h"
+#include "MeshDescriptionToDynamicMesh.h"
+#include "DynamicMeshToMeshDescription.h"
+#include "GeometryScript/MeshSimplifyFunctions.h"
 
 TSharedPtr<FJsonValue> FAssetHandlers::SetMeshMaterial(const TSharedPtr<FJsonObject>& Params)
 {
@@ -1614,6 +1623,37 @@ namespace MeshUVAnalysis
 	}
 }
 
+namespace MeshLodOps
+{
+	// Per-LOD stats from the built render data, in the shape get_mesh_lods
+	// reports. The LOD write actions return the same readback so the caller
+	// sees the mesh as it exists after the rebuild instead of having to issue
+	// a second read. Empty when the mesh has no render data yet.
+	TArray<TSharedPtr<FJsonValue>> CollectRenderLodEntries(UStaticMesh* Mesh)
+	{
+		TArray<TSharedPtr<FJsonValue>> LodsArray;
+		const FStaticMeshRenderData* RenderData = Mesh->GetRenderData();
+		if (!RenderData)
+		{
+			return LodsArray;
+		}
+		LodsArray.Reserve(RenderData->LODResources.Num());
+		for (int32 i = 0; i < RenderData->LODResources.Num(); ++i)
+		{
+			const FStaticMeshLODResources& LOD = RenderData->LODResources[i];
+			TSharedPtr<FJsonObject> LodObj = MakeShared<FJsonObject>();
+			LodObj->SetNumberField(TEXT("index"), i);
+			// FPerPlatformFloat - the authored value lives in .Default.
+			LodObj->SetNumberField(TEXT("screenSize"), RenderData->ScreenSize[i].Default);
+			LodObj->SetNumberField(TEXT("triangles"), LOD.GetNumTriangles());
+			LodObj->SetNumberField(TEXT("vertices"), LOD.GetNumVertices());
+			LodObj->SetNumberField(TEXT("sections"), LOD.Sections.Num());
+			LodsArray.Add(MakeShared<FJsonValueObject>(LodObj));
+		}
+		return LodsArray;
+	}
+}
+
 // Per-LOD triangle/vertex/section counts plus the LOD switching screen size,
 // so a caller can plan LOD work without opening the mesh editor.
 TSharedPtr<FJsonValue> FAssetHandlers::GetMeshLods(const TSharedPtr<FJsonObject>& Params)
@@ -1628,25 +1668,10 @@ TSharedPtr<FJsonValue> FAssetHandlers::GetMeshLods(const TSharedPtr<FJsonObject>
 		return MCPError(TEXT("Mesh has no render data (empty or corrupt)"));
 	}
 
-	TArray<TSharedPtr<FJsonValue>> LodsArray;
-	LodsArray.Reserve(RenderData->LODResources.Num());
-	for (int32 i = 0; i < RenderData->LODResources.Num(); ++i)
-	{
-		const FStaticMeshLODResources& LOD = RenderData->LODResources[i];
-		TSharedPtr<FJsonObject> LodObj = MakeShared<FJsonObject>();
-		LodObj->SetNumberField(TEXT("index"), i);
-		// FPerPlatformFloat - the authored value lives in .Default.
-		LodObj->SetNumberField(TEXT("screenSize"), RenderData->ScreenSize[i].Default);
-		LodObj->SetNumberField(TEXT("triangles"), LOD.GetNumTriangles());
-		LodObj->SetNumberField(TEXT("vertices"), LOD.GetNumVertices());
-		LodObj->SetNumberField(TEXT("sections"), LOD.Sections.Num());
-		LodsArray.Add(MakeShared<FJsonValueObject>(LodObj));
-	}
-
 	auto Result = MCPSuccess();
 	Result->SetStringField(TEXT("assetPath"), AssetPath);
-	Result->SetNumberField(TEXT("lodCount"), LodsArray.Num());
-	Result->SetArrayField(TEXT("lods"), LodsArray);
+	Result->SetNumberField(TEXT("lodCount"), RenderData->LODResources.Num());
+	Result->SetArrayField(TEXT("lods"), MeshLodOps::CollectRenderLodEntries(Mesh));
 	return MCPResult(Result);
 }
 
@@ -2429,4 +2454,392 @@ bool FAssetHandlers::CompareMeshDescriptionAttributes(FMeshDescription& Descript
 	}
 
 	return true;
+}
+
+// LOD generation and tuning.
+//
+// Every write below follows the engine's own static mesh editor write path
+// (UStaticMeshEditorSubsystem::SetLodFromStaticMesh): touched LOD slots get
+// a committed mesh description each, per-slot build/reduction settings are
+// assigned explicitly, and the mesh rebuilds exactly once through
+// PostEditChange - which builds from the committed descriptions with the
+// mesh's own settings. BuildFromMeshDescriptions is deliberately not used:
+// it rewrites every LOD0 vertex instance (vertex split welded the stream
+// from 1129 to 5571 instances), adds a UV channel, forces NeverStream and
+// loses authored normal detail. LOD0's description and
+// SourceModels[0].BuildSettings are only ever read by these actions, so the
+// byte-exact vertex color / UV invariant of the untouched LODs holds by
+// construction, not by luck.
+
+// Generate LODs by simplifying the LOD0 geometry with the GeometryScript
+// simplifier. The simplifier runs as a calculator on local transient
+// UDynamicMeshes: LOD0's cached description converts in, each new LOD
+// simplifies from the LOD0 copy, converts back to an FMeshDescription and
+// attaches as a new source model through the commit path above. Existing
+// LODs are never rewritten, which is why lodCount must exceed the current
+// count.
+//
+// lodCount names the total LOD count after the call. keepFractions
+// optionally names, per generated LOD, how much of the LOD0 triangle count
+// to keep - a single number applies to all generated LODs; the default 0.5
+// halves every step. Seam splits and seam collapses stay off so UV island
+// borders and the vertex instances along them survive into every LOD.
+TSharedPtr<FJsonValue> FAssetHandlers::AutoGenerateLods(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (auto Err = RequireString(Params, TEXT("assetPath"), AssetPath)) return Err;
+	REQUIRE_ASSET(UStaticMesh, Mesh, AssetPath);
+
+	const int32 RequestedLodCount = OptionalInt(Params, TEXT("lodCount"), 3);
+	if (RequestedLodCount < 2 || RequestedLodCount > MAX_STATIC_MESH_LODS)
+	{
+		return MCPError(FString::Printf(TEXT("lodCount must be between 2 and %d (got %d)"), MAX_STATIC_MESH_LODS, RequestedLodCount));
+	}
+
+	const int32 CurrentLods = Mesh->GetNumSourceModels();
+	if (CurrentLods == 0)
+	{
+		return MCPError(TEXT("Mesh has no source models to generate LODs from"));
+	}
+	if (RequestedLodCount <= CurrentLods)
+	{
+		return MCPError(FString::Printf(TEXT("Mesh already has %d LODs; lodCount must name a larger total because existing LODs are never rewritten"), CurrentLods));
+	}
+	const int32 GeneratedCount = RequestedLodCount - CurrentLods;
+
+	// One keep-factor per generated LOD, validated before any mutation so a
+	// rejected call leaves the mesh untouched.
+	TArray<double> KeepFactors;
+	const TArray<TSharedPtr<FJsonValue>>* KeepArray = nullptr;
+	if (Params->TryGetArrayField(TEXT("keepFractions"), KeepArray) && KeepArray)
+	{
+		if (KeepArray->Num() != GeneratedCount)
+		{
+			return MCPError(FString::Printf(TEXT("keepFractions must hold one value per generated LOD (%d will be generated, array has %d entries)"), GeneratedCount, KeepArray->Num()));
+		}
+		for (const TSharedPtr<FJsonValue>& Value : *KeepArray)
+		{
+			KeepFactors.Add(FMath::Clamp(Value->AsNumber(), 0.05, 0.95));
+		}
+	}
+	else
+	{
+		// A single number applies to every generated LOD. Absent, the LOD0
+		// triangle budget halves every step - 0.5, then 0.25, then 0.125 -
+		// so the generated chain stays strictly descending.
+		double Single = 0.0;
+		if (Params->TryGetNumberField(TEXT("keepFractions"), Single))
+		{
+			Single = FMath::Clamp(Single, 0.05, 0.95);
+			for (int32 Step = 0; Step < GeneratedCount; ++Step)
+			{
+				KeepFactors.Add(Single);
+			}
+		}
+		else
+		{
+			for (int32 Step = 0; Step < GeneratedCount; ++Step)
+			{
+				KeepFactors.Add(FMath::Pow(0.5, Step + 1));
+			}
+		}
+	}
+
+	// Read-only use of the LOD0 description - it is never rewritten below.
+	const FMeshDescription* Lod0Description = Mesh->GetMeshDescription(0);
+	if (!Lod0Description || Lod0Description->IsEmpty())
+	{
+		return MCPError(TEXT("Mesh has no cached LOD0 mesh description to generate from"));
+	}
+
+	UDynamicMesh* SourceDynamic = NewObject<UDynamicMesh>(GetTransientPackage());
+	// Tangents are not converted in either direction: generated LODs carry
+	// positions, normals-by-angle, UVs and colors, and the rebuild computes
+	// tangents from the mesh's own build settings like any imported LOD.
+	FMeshDescriptionToDynamicMesh().Convert(Lod0Description, SourceDynamic->GetMeshRef());
+	const int32 BaseTriangles = SourceDynamic->GetTriangleCount();
+	if (BaseTriangles <= 0)
+	{
+		return MCPError(TEXT("LOD0 has no triangles to generate LODs from"));
+	}
+
+	FGeometryScriptSimplifyMeshOptions SimplifyOptions;
+	SimplifyOptions.bAllowSeamSplits = false;
+	SimplifyOptions.bAllowSeamCollapse = false;
+
+	// Each step simplifies a fresh copy of the LOD0 geometry to its own
+	// target, so a later LOD's target never depends on an earlier LOD's
+	// simplification choices.
+	UDynamicMesh* Working = NewObject<UDynamicMesh>(GetTransientPackage());
+	TArray<FMeshDescription> GeneratedDescriptions;
+	TArray<int32> GeneratedTriangles;
+	for (int32 Step = 0; Step < KeepFactors.Num(); ++Step)
+	{
+		const int32 TargetTriangles = FMath::Max(4, FMath::RoundToInt32(static_cast<double>(BaseTriangles) * KeepFactors[Step]));
+		Working->SetMesh(SourceDynamic->GetMeshRef());
+		UGeometryScriptLibrary_MeshSimplifyFunctions::ApplySimplifyToTriangleCount(Working, TargetTriangles, SimplifyOptions);
+
+		FMeshDescription Generated;
+		// Register the standard static mesh attribute set before the
+		// conversion fills it; a bare FMeshDescription has no attribute
+		// lists to write into.
+		FStaticMeshAttributes(Generated).Register();
+		FDynamicMeshToMeshDescription().Convert(&Working->GetMeshRef(), Generated);
+		GeneratedTriangles.Add(Working->GetTriangleCount());
+		GeneratedDescriptions.Add(MoveTemp(Generated));
+	}
+
+	// The engine subsystem write path: one source model per generated LOD,
+	// each with a committed description and a stepping screen size, then a
+	// single rebuild. PostEditChange builds every LOD from its committed
+	// description with the mesh's own per-LOD settings - LOD0's description
+	// and SourceModels[0].BuildSettings pass through untouched.
+	Mesh->Modify();
+	for (int32 GeneratedIndex = 0; GeneratedIndex < GeneratedDescriptions.Num(); ++GeneratedIndex)
+	{
+		const int32 LodIndex = CurrentLods + GeneratedIndex;
+		Mesh->AddSourceModel();
+		if (!Mesh->CreateMeshDescription(LodIndex, MoveTemp(GeneratedDescriptions[GeneratedIndex])))
+		{
+			return MCPError(FString::Printf(TEXT("Failed to attach the generated mesh description to LOD %d"), LodIndex));
+		}
+		Mesh->CommitMeshDescription(LodIndex);
+		Mesh->GetSourceModel(LodIndex).ScreenSize = FMath::Pow(0.5f, static_cast<float>(LodIndex));
+	}
+	Mesh->PostEditChange();
+	Mesh->MarkPackageDirty();
+
+	auto Result = MCPSuccess();
+	MCPSetUpdated(Result);
+	Result->SetStringField(TEXT("assetPath"), AssetPath);
+	Result->SetNumberField(TEXT("baseTriangles"), BaseTriangles);
+	Result->SetNumberField(TEXT("lodCount"), Mesh->GetNumSourceModels());
+	TArray<TSharedPtr<FJsonValue>> GeneratedCounts;
+	GeneratedCounts.Reserve(GeneratedTriangles.Num());
+	for (const int32 Count : GeneratedTriangles)
+	{
+		GeneratedCounts.Add(MakeShared<FJsonValueNumber>(static_cast<double>(Count)));
+	}
+	Result->SetArrayField(TEXT("generatedTriangles"), GeneratedCounts);
+	Result->SetArrayField(TEXT("lods"), MeshLodOps::CollectRenderLodEntries(Mesh));
+	return MCPResult(Result);
+}
+
+// Set the LOD switching screen sizes: the distance threshold at which the
+// engine switches to each LOD, 1.0 at full detail and shrinking per LOD.
+// screenSizes must hold exactly one strictly decreasing value per existing
+// LOD - a wrong count is rejected before anything is written. Like the
+// engine's own setter, this writes the source model sizes and the built
+// render data and skips the rebuild (screen sizes carry no geometry);
+// autoComputeLODScreenSize is disabled so the first rebuild does not
+// recompute the authored values away.
+TSharedPtr<FJsonValue> FAssetHandlers::SetLodScreenSizes(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (auto Err = RequireString(Params, TEXT("assetPath"), AssetPath)) return Err;
+	REQUIRE_ASSET(UStaticMesh, Mesh, AssetPath);
+
+	const TArray<TSharedPtr<FJsonValue>>* SizesArray = nullptr;
+	if (!Params->TryGetArrayField(TEXT("screenSizes"), SizesArray) || !SizesArray || SizesArray->Num() == 0)
+	{
+		return MCPError(TEXT("screenSizes must be a non-empty array of numbers"));
+	}
+
+	const int32 CurrentLods = Mesh->GetNumSourceModels();
+	if (SizesArray->Num() != CurrentLods)
+	{
+		return MCPError(FString::Printf(TEXT("screenSizes must hold one value per LOD (mesh has %d, array has %d)"), CurrentLods, SizesArray->Num()));
+	}
+
+	TArray<double> Sizes;
+	Sizes.Reserve(SizesArray->Num());
+	for (const TSharedPtr<FJsonValue>& Value : *SizesArray)
+	{
+		if (!Value.IsValid() || Value->Type != EJson::Number)
+		{
+			return MCPError(TEXT("screenSizes must contain only numbers"));
+		}
+		Sizes.Add(Value->AsNumber());
+	}
+	for (int32 i = 1; i < Sizes.Num(); ++i)
+	{
+		if (Sizes[i] >= Sizes[i - 1])
+		{
+			return MCPError(FString::Printf(TEXT("screenSizes must strictly decrease with LOD index (index %d is %.4f, not below %.4f)"), i, Sizes[i], Sizes[i - 1]));
+		}
+	}
+
+	TArray<double> Previous;
+	Previous.Reserve(CurrentLods);
+	for (int32 i = 0; i < CurrentLods; ++i)
+	{
+		Previous.Add(Mesh->GetSourceModel(i).ScreenSize.Default);
+	}
+
+	Mesh->Modify();
+	Mesh->bAutoComputeLODScreenSize = false;
+	for (int32 i = 0; i < Sizes.Num(); ++i)
+	{
+		Mesh->GetSourceModel(i).ScreenSize = Sizes[i];
+		// The built render data carries the switching sizes actually used at
+		// runtime; write both sides the engine's SetLodScreenSizes writes so
+		// reads agree without a rebuild.
+		if (FStaticMeshRenderData* RenderData = Mesh->GetRenderData())
+		{
+			if (i < MAX_STATIC_MESH_LODS)
+			{
+				RenderData->ScreenSize[i].Default = Sizes[i];
+			}
+		}
+	}
+	Mesh->MarkPackageDirty();
+
+	TArray<TSharedPtr<FJsonValue>> PreviousJson;
+	PreviousJson.Reserve(Previous.Num());
+	for (const double Size : Previous)
+	{
+		PreviousJson.Add(MakeShared<FJsonValueNumber>(Size));
+	}
+	TArray<TSharedPtr<FJsonValue>> SizesJson;
+	SizesJson.Reserve(Sizes.Num());
+	for (const double Size : Sizes)
+	{
+		SizesJson.Add(MakeShared<FJsonValueNumber>(Size));
+	}
+
+	auto Result = MCPSuccess();
+	MCPSetUpdated(Result);
+	Result->SetStringField(TEXT("assetPath"), AssetPath);
+	Result->SetNumberField(TEXT("lodCount"), CurrentLods);
+	Result->SetArrayField(TEXT("previousSizes"), PreviousJson);
+	Result->SetArrayField(TEXT("screenSizes"), SizesJson);
+	Result->SetArrayField(TEXT("lods"), MeshLodOps::CollectRenderLodEntries(Mesh));
+	return MCPResult(Result);
+}
+
+// Copy one mesh's LOD slot - mesh description plus build and reduction
+// settings - into another mesh. lod names the source slot, targetLod the
+// destination (default: append after the target's last LOD; an explicit
+// targetLod below the target's current count overwrites that slot in
+// place). The description is copied wholesale, so vertex colors, UVs and
+// normals travel with the geometry, and the target rebuilds once with the
+// copied build settings. Material slots are not remapped: sections keep the
+// source's material indexes, so meshes with matching slot layouts are the
+// safe pairing.
+TSharedPtr<FJsonValue> FAssetHandlers::CopyLod(const TSharedPtr<FJsonObject>& Params)
+{
+	FString SourcePath;
+	if (auto Err = RequireString(Params, TEXT("sourcePath"), SourcePath)) return Err;
+	FString TargetPath;
+	if (auto Err = RequireString(Params, TEXT("targetPath"), TargetPath)) return Err;
+	REQUIRE_ASSET(UStaticMesh, Source, SourcePath);
+	REQUIRE_ASSET(UStaticMesh, Target, TargetPath);
+
+	const int32 LodIndex = OptionalInt(Params, TEXT("lod"), 0);
+	if (!Source->IsSourceModelValid(LodIndex) || !Source->IsMeshDescriptionValid(LodIndex))
+	{
+		return MCPError(FString::Printf(TEXT("Source mesh has no LOD %d with a cached description (%d source LODs)"), LodIndex, Source->GetNumSourceModels()));
+	}
+	const FMeshDescription* SourceDescription = Source->GetMeshDescription(LodIndex);
+	if (!SourceDescription || SourceDescription->IsEmpty())
+	{
+		return MCPError(FString::Printf(TEXT("Source mesh LOD %d has an empty mesh description"), LodIndex));
+	}
+
+	const int32 TargetLods = Target->GetNumSourceModels();
+	const int32 TargetLodIndex = OptionalInt(Params, TEXT("targetLod"), TargetLods);
+	if (TargetLodIndex < 0 || TargetLodIndex >= MAX_STATIC_MESH_LODS)
+	{
+		return MCPError(FString::Printf(TEXT("targetLod must be between 0 and %d (got %d)"), MAX_STATIC_MESH_LODS - 1, TargetLodIndex));
+	}
+	const bool bOverwrite = TargetLodIndex < TargetLods;
+	const FStaticMeshSourceModel& SourceModel = Source->GetSourceModel(LodIndex);
+
+	Target->Modify();
+	while (Target->GetNumSourceModels() <= TargetLodIndex)
+	{
+		Target->AddSourceModel();
+	}
+	FMeshDescription* TargetDescription = Target->CreateMeshDescription(TargetLodIndex);
+	if (!TargetDescription)
+	{
+		return MCPError(FString::Printf(TEXT("Target mesh LOD slot %d could not take a mesh description"), TargetLodIndex));
+	}
+	*TargetDescription = *SourceDescription;
+
+	FStaticMeshSourceModel& TargetModel = Target->GetSourceModel(TargetLodIndex);
+	TargetModel.BuildSettings = SourceModel.BuildSettings;
+	TargetModel.ReductionSettings = SourceModel.ReductionSettings;
+	// The reduction settings name the LOD they describe; point them at the
+	// destination slot like the engine's SetLodFromStaticMesh does.
+	TargetModel.ReductionSettings.BaseLODModel = TargetLodIndex;
+	Target->CommitMeshDescription(TargetLodIndex);
+	Target->PostEditChange();
+	Target->MarkPackageDirty();
+
+	auto Result = MCPSuccess();
+	MCPSetUpdated(Result);
+	Result->SetStringField(TEXT("sourcePath"), SourcePath);
+	Result->SetStringField(TEXT("targetPath"), TargetPath);
+	Result->SetNumberField(TEXT("sourceLod"), LodIndex);
+	Result->SetNumberField(TEXT("targetLod"), TargetLodIndex);
+	Result->SetBoolField(TEXT("overwrote"), bOverwrite);
+	Result->SetNumberField(TEXT("lodCount"), Target->GetNumSourceModels());
+	Result->SetArrayField(TEXT("lods"), MeshLodOps::CollectRenderLodEntries(Target));
+	return MCPResult(Result);
+}
+
+// Per-LOD section table: every section's material slot index, triangle
+// count, assigned material and slot name. Read-only - the map that answers
+// "which material does this LOD chunk draw with" without opening the mesh
+// editor.
+TSharedPtr<FJsonValue> FAssetHandlers::GetLodSectionSlots(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (auto Err = RequireString(Params, TEXT("assetPath"), AssetPath)) return Err;
+	REQUIRE_ASSET(UStaticMesh, Mesh, AssetPath);
+
+	FStaticMeshRenderData* RenderData = Mesh->GetRenderData();
+	if (!RenderData || RenderData->LODResources.Num() == 0)
+	{
+		return MCPError(TEXT("Mesh has no render data (empty or corrupt)"));
+	}
+
+	TArray<TSharedPtr<FJsonValue>> LodsArray;
+	LodsArray.Reserve(RenderData->LODResources.Num());
+	for (int32 LodIndex = 0; LodIndex < RenderData->LODResources.Num(); ++LodIndex)
+	{
+		const FStaticMeshLODResources& LodResource = RenderData->LODResources[LodIndex];
+		TArray<TSharedPtr<FJsonValue>> SectionsArray;
+		SectionsArray.Reserve(LodResource.Sections.Num());
+		for (int32 SectionIndex = 0; SectionIndex < LodResource.Sections.Num(); ++SectionIndex)
+		{
+			const FStaticMeshSection& Section = LodResource.Sections[SectionIndex];
+			auto SectionObj = MakeShared<FJsonObject>();
+			SectionObj->SetNumberField(TEXT("index"), SectionIndex);
+			SectionObj->SetNumberField(TEXT("materialIndex"), Section.MaterialIndex);
+			SectionObj->SetNumberField(TEXT("triangles"), Section.NumTriangles);
+			if (Mesh->GetStaticMaterials().IsValidIndex(Section.MaterialIndex))
+			{
+				SectionObj->SetStringField(TEXT("materialSlotName"), Mesh->GetStaticMaterials()[Section.MaterialIndex].MaterialSlotName.ToString());
+				if (const UMaterialInterface* Material = Mesh->GetMaterial(Section.MaterialIndex))
+				{
+					SectionObj->SetStringField(TEXT("materialPath"), Material->GetPathName());
+				}
+			}
+			SectionsArray.Add(MakeShared<FJsonValueObject>(SectionObj));
+		}
+
+		TSharedPtr<FJsonObject> LodObj = MakeShared<FJsonObject>();
+		LodObj->SetNumberField(TEXT("index"), LodIndex);
+		LodObj->SetNumberField(TEXT("screenSize"), RenderData->ScreenSize[LodIndex].Default);
+		LodObj->SetArrayField(TEXT("sections"), SectionsArray);
+		LodsArray.Add(MakeShared<FJsonValueObject>(LodObj));
+	}
+
+	auto Result = MCPSuccess();
+	Result->SetStringField(TEXT("assetPath"), AssetPath);
+	Result->SetNumberField(TEXT("lodCount"), RenderData->LODResources.Num());
+	Result->SetArrayField(TEXT("lods"), LodsArray);
+	return MCPResult(Result);
 }

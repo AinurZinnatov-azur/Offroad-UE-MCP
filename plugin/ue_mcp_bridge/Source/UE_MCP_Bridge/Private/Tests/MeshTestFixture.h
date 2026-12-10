@@ -1,4 +1,4 @@
-// Shared fixture for the mesh inspection tests (UE.MCP.Mesh.Inspect.*).
+// Shared fixture for the mesh automation tests (UE.MCP.Mesh.*).
 //
 // CreateTestMesh duplicates the engine cube into an in-memory
 // /Game/__UEMCPTest/ package, so every assertion runs against known geometry
@@ -37,21 +37,66 @@
 
 namespace MeshInspectFixture
 {
-	// Duplicate the engine cube into /Game/__UEMCPTest/<Name> and build its
-	// render data. With bPaintVertexColors, LOD0 vertex instances get a
-	// deterministic color derived from their index (T rises with the index in
-	// 8 steps). Returns nullptr (a null test is the caller's job) on any
-	// failure.
-	inline UStaticMesh* CreateTestMesh(const FString& Name, bool bPaintVertexColors)
+	// Delete any .uasset left over from an earlier run under
+	// /Game/__UEMCPTest/<Name>; a stale file makes the recreated package only
+	// partially loaded, which would break a later save.
+	inline void DeleteStalePackageFile(const FString& PackagePath)
 	{
-		const FString PackagePath = FString::Printf(TEXT("/Game/__UEMCPTest/%s"), *Name);
 		const FString PackageFilename = FPackageName::LongPackageNameToFilename(PackagePath, FPackageName::GetAssetPackageExtension());
 		if (IFileManager::Get().FileExists(*PackageFilename))
 		{
 			IFileManager::Get().Delete(*PackageFilename);
 		}
+	}
 
-		UStaticMesh* Source = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	// Paint LOD0 vertex instances with a deterministic color derived from the
+	// instance index (T rises with the index in 8 steps). The description
+	// ships without a registered color attribute, and the attributes ref of
+	// an unregistered attribute is empty: assigning through it would
+	// dereference null. Registering first fills every existing vertex
+	// instance with the engine's default white; registering an attribute
+	// that already exists keeps its values. The per-instance writes below
+	// overwrite the defaults.
+	inline void PaintVertexColors(FMeshDescription* Description)
+	{
+		Description->VertexInstanceAttributes().RegisterAttribute<FVector4f>(
+			MeshAttribute::VertexInstance::Color, 1,
+			FVector4f(1.0f, 1.0f, 1.0f, 1.0f),
+			EMeshAttributeFlags::Lerpable | EMeshAttributeFlags::Mandatory);
+		FStaticMeshAttributes Attributes(*Description);
+		TVertexInstanceAttributesRef<FVector4f> Colors = Attributes.GetVertexInstanceColors();
+		for (const FVertexInstanceID InstanceID : Description->VertexInstances().GetElementIDs())
+		{
+			const float T = static_cast<float>(InstanceID.GetValue() % 8) / 7.0f;
+			Colors[InstanceID] = FVector4f(T, 1.0f - T, 0.5f, 1.0f);
+		}
+	}
+
+	// Commit the LOD0 description and build render data, so read handlers
+	// and snapshot assertions have streams to go through.
+	inline bool CommitAndBuild(UStaticMesh* Mesh)
+	{
+		Mesh->CommitMeshDescription(0);
+		TArray<FText> BuildErrors;
+		Mesh->Build(/*bInSilent*/ true, &BuildErrors);
+		return BuildErrors.Num() == 0;
+	}
+
+	// Duplicate an engine mesh into /Game/__UEMCPTest/<Name> and build its
+	// render data. Tests pick the source geometry whose edge layout suits the
+	// operation under test: every edge of the cube and the sphere sits on a
+	// UV seam (each face owns its UV island), which a seam-preserving
+	// simplifier is never allowed to collapse.
+	//
+	// With bPaintVertexColors, LOD0 vertex instances get a deterministic color
+	// derived from their index (T rises with the index in 8 steps). Returns
+	// nullptr (a null test is the caller's job) on any failure.
+	inline UStaticMesh* CreateTestMeshFrom(const FString& SourceAssetPath, const FString& Name, bool bPaintVertexColors)
+	{
+		const FString PackagePath = FString::Printf(TEXT("/Game/__UEMCPTest/%s"), *Name);
+		DeleteStalePackageFile(PackagePath);
+
+		UStaticMesh* Source = LoadObject<UStaticMesh>(nullptr, *SourceAssetPath);
 		if (!Source)
 		{
 			return nullptr;
@@ -74,29 +119,153 @@ namespace MeshInspectFixture
 		}
 		if (bPaintVertexColors)
 		{
-			// The engine cube ships without a registered color attribute, and
-			// the attributes ref of an unregistered attribute is empty:
-			// assigning through it would dereference null. Registering first
-			// fills every existing vertex instance with the engine's default
-			// white; registering an attribute that already exists keeps its
-			// values. The per-instance writes below overwrite the defaults.
-			Description->VertexInstanceAttributes().RegisterAttribute<FVector4f>(
-				MeshAttribute::VertexInstance::Color, 1,
-				FVector4f(1.0f, 1.0f, 1.0f, 1.0f),
-				EMeshAttributeFlags::Lerpable | EMeshAttributeFlags::Mandatory);
-			FStaticMeshAttributes Attributes(*Description);
-			TVertexInstanceAttributesRef<FVector4f> Colors = Attributes.GetVertexInstanceColors();
-			for (const FVertexInstanceID InstanceID : Description->VertexInstances().GetElementIDs())
-			{
-				const float T = static_cast<float>(InstanceID.GetValue() % 8) / 7.0f;
-				Colors[InstanceID] = FVector4f(T, 1.0f - T, 0.5f, 1.0f);
-			}
+			PaintVertexColors(Description);
 		}
-		Mesh->CommitMeshDescription(0);
+		if (!CommitAndBuild(Mesh))
+		{
+			return nullptr;
+		}
+		return Mesh;
+	}
 
-		TArray<FText> BuildErrors;
-		Mesh->Build(/*bInSilent*/ true, &BuildErrors);
-		if (BuildErrors.Num() > 0)
+	// Duplicate the engine cube into /Game/__UEMCPTest/<Name> and build its
+	// render data.
+	inline UStaticMesh* CreateTestMesh(const FString& Name, bool bPaintVertexColors)
+	{
+		return CreateTestMeshFrom(TEXT("/Engine/BasicShapes/Cube.Cube"), Name, bPaintVertexColors);
+	}
+
+	// A generated icosphere (level-3 subdivided icosahedron, 1280 triangles)
+	// with one shared UV island: spherical UVs wrap once along a single
+	// meridian, every other edge is interior, and the uniform icosahedron
+	// lattice keeps every edge within the edge-collapse link condition, so a
+	// seam-preserving simplifier can descend far past half. Engine-authored
+	// shapes are no good for this at all: the cube and the sphere carry a UV
+	// island per face, which makes every edge a seam and freezes the
+	// simplifier completely. The icosphere description replaces the
+	// duplicated cube shell's LOD0 description wholesale, so package cleanup
+	// and build settings plumbing stay shared with CreateTestMeshFrom.
+	inline UStaticMesh* CreateTestMeshIcosphere(const FString& Name, bool bPaintVertexColors)
+	{
+		const FString PackagePath = FString::Printf(TEXT("/Game/__UEMCPTest/%s"), *Name);
+		DeleteStalePackageFile(PackagePath);
+
+		UStaticMesh* Source = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+		if (!Source)
+		{
+			return nullptr;
+		}
+		UPackage* Package = CreatePackage(*PackagePath);
+		if (!Package)
+		{
+			return nullptr;
+		}
+		UStaticMesh* Mesh = DuplicateObject(Source, Package, FName(*Name));
+		if (!Mesh)
+		{
+			return nullptr;
+		}
+		FMeshDescription* Description = Mesh->GetMeshDescription(0);
+		if (!Description)
+		{
+			return nullptr;
+		}
+
+		// Icosahedron: golden-ratio rectangle corners, 20 faces, outward
+		// counter-clockwise winding.
+		constexpr float Golden = 1.6180339887f;
+		const FVector3f BaseVertices[12] = {
+			FVector3f(-1, Golden, 0), FVector3f(1, Golden, 0), FVector3f(-1, -Golden, 0), FVector3f(1, -Golden, 0),
+			FVector3f(0, -1, Golden), FVector3f(0, 1, Golden), FVector3f(0, -1, -Golden), FVector3f(0, 1, -Golden),
+			FVector3f(Golden, 0, -1), FVector3f(Golden, 0, 1), FVector3f(-Golden, 0, -1), FVector3f(-Golden, 0, 1)
+		};
+		static constexpr int32 BaseFaces[20][3] = {
+			{0, 11, 5}, {0, 5, 1}, {0, 1, 7}, {0, 7, 10}, {0, 10, 11},
+			{1, 5, 9}, {5, 11, 4}, {11, 10, 2}, {10, 7, 6}, {7, 1, 8},
+			{3, 9, 4}, {3, 4, 2}, {3, 2, 6}, {3, 6, 8}, {3, 8, 9},
+			{4, 9, 5}, {2, 4, 11}, {6, 2, 10}, {8, 6, 7}, {9, 8, 1}
+		};
+		TArray<FVector3f> Positions;
+		Positions.Reserve(12);
+		for (const FVector3f& Base : BaseVertices)
+		{
+			Positions.Add(Base.GetSafeNormal());
+		}
+		TArray<int32> Faces;
+		Faces.Reserve(60);
+		for (const auto& Face : BaseFaces)
+		{
+			Faces.Append({ Face[0], Face[1], Face[2] });
+		}
+
+		// Subdivide three times: every triangle splits into four by its edge
+		// midpoints, each midpoint projected back onto the unit sphere.
+		for (int32 Level = 0; Level < 3; ++Level)
+		{
+			TArray<int32> NewFaces;
+			NewFaces.Reserve(Faces.Num() * 4);
+			TMap<uint64, int32> Midpoints;
+			const auto MidpointOf = [&](int32 A, int32 B) -> int32
+			{
+				const uint64 Key = (static_cast<uint64>(FMath::Min(A, B)) << 32) | static_cast<uint32>(FMath::Max(A, B));
+				if (const int32* Found = Midpoints.Find(Key))
+				{
+					return *Found;
+				}
+				const int32 NewIndex = Positions.Num();
+				Positions.Add((Positions[A] + Positions[B]).GetSafeNormal());
+				Midpoints.Add(Key, NewIndex);
+				return NewIndex;
+			};
+			for (int32 FaceStart = 0; FaceStart < Faces.Num(); FaceStart += 3)
+			{
+				const int32 A = Faces[FaceStart];
+				const int32 B = Faces[FaceStart + 1];
+				const int32 C = Faces[FaceStart + 2];
+				const int32 AB = MidpointOf(A, B);
+				const int32 BC = MidpointOf(B, C);
+				const int32 CA = MidpointOf(C, A);
+				NewFaces.Append({ A, AB, CA });
+				NewFaces.Append({ AB, B, BC });
+				NewFaces.Append({ CA, BC, C });
+				NewFaces.Append({ AB, BC, CA });
+			}
+			Faces = MoveTemp(NewFaces);
+		}
+
+		FMeshDescription Sphere;
+		FStaticMeshAttributes SphereAttrs(Sphere);
+		SphereAttrs.Register();
+		constexpr float Radius = 50.0f;
+		TArray<FVertexInstanceID> Instances;
+		Instances.Reserve(Positions.Num());
+		for (int32 Index = 0; Index < Positions.Num(); ++Index)
+		{
+			const FVector3f Unit = Positions[Index];
+			const FVertexID Vertex = Sphere.CreateVertex();
+			SphereAttrs.GetVertexPositions()[Vertex] = Unit * Radius;
+			const FVertexInstanceID Instance = Sphere.CreateVertexInstance(Vertex);
+			// Spherical UVs: u wraps once along a meridian (the only seam),
+			// v spans pole to pole. No vertex sits exactly on a pole, so no
+			// pinch point exists.
+			const float U = FMath::Atan2(Unit.Y, Unit.X) / (2.0f * static_cast<float>(PI)) + 0.5f;
+			const float V = static_cast<float>(FMath::Acos(FMath::Clamp(Unit.Z, -1.0, 1.0))) / static_cast<float>(PI);
+			SphereAttrs.GetVertexInstanceUVs().Set(Instance, 0, FVector2f(U, V));
+			SphereAttrs.GetVertexInstanceNormals()[Instance] = Unit;
+			Instances.Add(Instance);
+		}
+		const FPolygonGroupID Group = Sphere.CreatePolygonGroup();
+		for (int32 FaceStart = 0; FaceStart < Faces.Num(); FaceStart += 3)
+		{
+			Sphere.CreatePolygon(Group, { Instances[Faces[FaceStart]], Instances[Faces[FaceStart + 1]], Instances[Faces[FaceStart + 2]] });
+		}
+		*Description = MoveTemp(Sphere);
+
+		if (bPaintVertexColors)
+		{
+			PaintVertexColors(Description);
+		}
+		if (!CommitAndBuild(Mesh))
 		{
 			return nullptr;
 		}
