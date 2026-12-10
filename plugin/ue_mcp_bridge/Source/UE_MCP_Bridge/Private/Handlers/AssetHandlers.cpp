@@ -266,6 +266,11 @@ void FAssetHandlers::RegisterHandlers(FMCPHandlerRegistry& Registry)
 	Registry.RegisterHandler(TEXT("get_mesh_info"), &GetMeshInfo);
 	Registry.RegisterHandler(TEXT("read_import_sources"), &ReadImportSources);
 	Registry.RegisterHandler(TEXT("get_mesh_collision"), &GetMeshCollision);
+	Registry.RegisterHandler(TEXT("get_mesh_lods"), &GetMeshLods);
+	Registry.RegisterHandler(TEXT("get_mesh_uvs"), &GetMeshUvs);
+	Registry.RegisterHandler(TEXT("get_vertex_data"), &GetVertexData);
+	Registry.RegisterHandler(TEXT("analyze_mesh_quality"), &AnalyzeMeshQuality);
+	Registry.RegisterHandler(TEXT("compare_meshes"), &CompareMeshes);
 	Registry.RegisterHandler(TEXT("set_mesh_nav"), &SetMeshNav);
 	Registry.RegisterHandler(TEXT("move_folder"), &MoveFolder);
 	Registry.RegisterHandler(TEXT("create_folder"), &CreateFolder);

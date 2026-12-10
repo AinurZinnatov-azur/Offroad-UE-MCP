@@ -150,6 +150,13 @@ private:
 	// #593: list bones (names + rest-pose transforms) from a SkeletalMesh/Skeleton asset.
 	static TSharedPtr<FJsonValue> ListSkeletonBones(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> GetMeshCollision(const TSharedPtr<FJsonObject>& Params);
+	// Read-only mesh inspection: per-LOD counts, UV channel analysis,
+	// paginated vertex data, quality report and two-mesh comparison.
+	static TSharedPtr<FJsonValue> GetMeshLods(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> GetMeshUvs(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> GetVertexData(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> AnalyzeMeshQuality(const TSharedPtr<FJsonObject>& Params);
+	static TSharedPtr<FJsonValue> CompareMeshes(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> MoveFolder(const TSharedPtr<FJsonObject>& Params);
 	static TSharedPtr<FJsonValue> SetMeshNav(const TSharedPtr<FJsonObject>& Params);
 	// #212: create empty content browser folders

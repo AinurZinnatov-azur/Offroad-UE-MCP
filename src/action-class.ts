@@ -162,6 +162,11 @@ const OVERRIDES: Readonly<Record<string, ActionClass>> = {
   "material.expression_connections": "read",
   "material.expression_pin_info": "read",
   "material.trace_parameter": "read",
+  // Static-mesh QA: computes per-LOD counts, UV islands/seams, vertex data,
+  // and a quality report from render data it never writes to. `analyze` is
+  // not in the read lexicon on purpose; this action, like `compare` above,
+  // only looks.
+  "asset.analyze_mesh_quality": "read",
 
   // ── Writes whose verb reads as a read ───────────────────────────────
   // Renders to a file on disk.

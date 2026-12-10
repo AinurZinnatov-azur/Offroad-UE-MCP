@@ -34,6 +34,7 @@ public class UE_MCP_Bridge : ModuleRules
 	// and Private/Tests/MaterialReplaceInstancesTests.cpp: same reason.
 	// Private/Handlers/BlueprintHandlers_Pins.cpp and
 	// Private/Tests/BlueprintPinTests.cpp: same reason.
+	// Private/Tests/MeshInspectTests.cpp: same reason.
 	public UE_MCP_Bridge(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = ModuleRules.PCHUsageMode.UseExplicitOrSharedPCHs;

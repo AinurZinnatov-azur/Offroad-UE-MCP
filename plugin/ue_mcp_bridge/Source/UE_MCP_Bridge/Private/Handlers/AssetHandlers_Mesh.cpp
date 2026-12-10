@@ -1,3 +1,4 @@
+// Portions adapted from Monolith (MIT, github.com/tumourlove/monolith).
 // Split from AssetHandlers.cpp to keep that file under 3k lines.
 // All functions below are still members of FAssetHandlers - this file is a
 // translation-unit partition, not a new class. Handler registration
@@ -6,6 +7,7 @@
 #include "AssetHandlers.h"
 #include "HandlerRegistry.h"
 #include "HandlerUtils.h"
+#include "UE_MCP_BridgeModule.h"
 // FSkeletalMaterial moved out of Engine/SkeletalMesh.h in later UE versions.
 // Pull it explicitly via SkinnedAssetCommon when available.
 #if __has_include("Engine/SkinnedAssetCommon.h")
@@ -36,6 +38,9 @@
 #include "AI/Navigation/NavCollisionBase.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
+#include "MeshDescription.h"
+#include "MeshAttributes.h"
+#include "StaticMeshAttributes.h"
 
 TSharedPtr<FJsonValue> FAssetHandlers::SetMeshMaterial(const TSharedPtr<FJsonObject>& Params)
 {
@@ -1387,5 +1392,775 @@ TSharedPtr<FJsonValue> FAssetHandlers::SetClothConfig(const TSharedPtr<FJsonObje
 	Result->SetStringField(TEXT("skeletalMesh"), Mesh->GetPathName());
 	Result->SetNumberField(TEXT("applied"), Applied);
 	Result->SetArrayField(TEXT("modified"), Modified);
+	return MCPResult(Result);
+}
+
+// ─── Mesh inspection read actions ───────────────────────────────────
+// Per-LOD geometry, UV channel analysis, paginated vertex data, quality
+// report and two-mesh comparison. All read-only: they never mark a package
+// dirty and never save.
+
+namespace MeshUVAnalysis
+{
+	// Union-find over vertex indices with path compression, used by the island
+	// counter below.
+	struct FUVUnionFind
+	{
+		TArray<int32> Parent;
+		TArray<int32> Rank;
+
+		void Init(int32 N)
+		{
+			Parent.SetNum(N);
+			Rank.SetNum(N);
+			for (int32 i = 0; i < N; i++)
+			{
+				Parent[i] = i;
+				Rank[i] = 0;
+			}
+		}
+
+		int32 Find(int32 X)
+		{
+			while (Parent[X] != X)
+			{
+				Parent[X] = Parent[Parent[X]];
+				X = Parent[X];
+			}
+			return X;
+		}
+
+		void Union(int32 A, int32 B)
+		{
+			A = Find(A);
+			B = Find(B);
+			if (A == B) return;
+			if (Rank[A] < Rank[B]) Swap(A, B);
+			Parent[B] = A;
+			if (Rank[A] == Rank[B]) Rank[A]++;
+		}
+	};
+
+	// Count UV islands for one channel from the render data: vertices at the
+	// same quantized UV coordinate merge first, then each triangle merges its
+	// three corners; the island count is the number of distinct roots among
+	// the referenced corners only, so unused buffer entries do not inflate it.
+	int32 CountUVIslands(const FStaticMeshLODResources& LOD, int32 UVChannel)
+	{
+		const int32 NumVerts = LOD.GetNumVertices();
+		const int32 NumTris = LOD.GetNumTriangles();
+		if (NumTris == 0 || NumVerts == 0) return 0;
+
+		FIndexArrayView Indices = LOD.IndexBuffer.GetArrayView();
+		const int32 NumIndices = Indices.Num();
+		if (NumIndices < 3) return 0;
+
+		const FStaticMeshVertexBuffer& VertexBuffer = LOD.VertexBuffers.StaticMeshVertexBuffer;
+		if (UVChannel >= (int32)VertexBuffer.GetNumTexCoords()) return 0;
+
+		// Quantized UV -> representative vertex. 1/4096 precision keeps
+		// floating-point noise from splitting what a UV editor calls one spot.
+		TMap<uint64, int32> UVHash;
+		UVHash.Reserve(NumVerts);
+
+		FUVUnionFind UF;
+		UF.Init(NumVerts);
+
+		for (int32 V = 0; V < NumVerts; V++)
+		{
+			FVector2f UV = VertexBuffer.GetVertexUV(V, UVChannel);
+			int32 QX = FMath::RoundToInt(UV.X * 4096.0f);
+			int32 QY = FMath::RoundToInt(UV.Y * 4096.0f);
+			uint64 Key = (static_cast<uint64>(static_cast<uint32>(QX)) << 32) | static_cast<uint32>(QY);
+
+			if (int32* Existing = UVHash.Find(Key))
+			{
+				UF.Union(V, *Existing);
+			}
+			else
+			{
+				UVHash.Add(Key, V);
+			}
+		}
+
+		TSet<int32> ReferencedVerts;
+		ReferencedVerts.Reserve(NumVerts);
+		for (int32 T = 0; T < NumTris; T++)
+		{
+			int32 I0 = Indices[T * 3 + 0];
+			int32 I1 = Indices[T * 3 + 1];
+			int32 I2 = Indices[T * 3 + 2];
+			UF.Union(I0, I1);
+			UF.Union(I1, I2);
+			ReferencedVerts.Add(I0);
+			ReferencedVerts.Add(I1);
+			ReferencedVerts.Add(I2);
+		}
+
+		TSet<int32> Roots;
+		Roots.Reserve(256);
+		for (int32 V : ReferencedVerts)
+		{
+			Roots.Add(UF.Find(V));
+		}
+
+		return Roots.Num();
+	}
+
+	// Estimate UV overlap for one channel by rasterizing triangles onto a
+	// 256x256 grid; the result is the share of covered cells that were already
+	// covered. Returns -1 when the channel does not exist or the triangle
+	// count exceeds MaxTriangles, meaning "skipped".
+	float EstimateUVOverlap(const FStaticMeshLODResources& LOD, int32 UVChannel, int32 MaxTriangles = 100000)
+	{
+		const int32 NumTris = LOD.GetNumTriangles();
+		if (NumTris == 0 || NumTris > MaxTriangles) return -1.0f;
+
+		const FStaticMeshVertexBuffer& VertexBuffer = LOD.VertexBuffers.StaticMeshVertexBuffer;
+		if (UVChannel >= (int32)VertexBuffer.GetNumTexCoords()) return -1.0f;
+
+		FIndexArrayView Indices = LOD.IndexBuffer.GetArrayView();
+
+		constexpr int32 GridSize = 256;
+		TArray<uint8> Grid;
+		Grid.SetNumZeroed(GridSize * GridSize);
+
+		int32 TotalHits = 0;
+		int32 OverlapHits = 0;
+
+		for (int32 T = 0; T < NumTris; T++)
+		{
+			FVector2f UV0 = VertexBuffer.GetVertexUV(Indices[T * 3 + 0], UVChannel);
+			FVector2f UV1 = VertexBuffer.GetVertexUV(Indices[T * 3 + 1], UVChannel);
+			FVector2f UV2 = VertexBuffer.GetVertexUV(Indices[T * 3 + 2], UVChannel);
+
+			float MinX = FMath::Min3(UV0.X, UV1.X, UV2.X) * GridSize;
+			float MaxX = FMath::Max3(UV0.X, UV1.X, UV2.X) * GridSize;
+			float MinY = FMath::Min3(UV0.Y, UV1.Y, UV2.Y) * GridSize;
+			float MaxY = FMath::Max3(UV0.Y, UV1.Y, UV2.Y) * GridSize;
+
+			int32 IMinX = FMath::Clamp(FMath::FloorToInt(MinX), 0, GridSize - 1);
+			int32 IMaxX = FMath::Clamp(FMath::CeilToInt(MaxX), 0, GridSize - 1);
+			int32 IMinY = FMath::Clamp(FMath::FloorToInt(MinY), 0, GridSize - 1);
+			int32 IMaxY = FMath::Clamp(FMath::CeilToInt(MaxY), 0, GridSize - 1);
+
+			FVector2f E0 = UV1 - UV0;
+			FVector2f E1 = UV2 - UV0;
+			float Denom = E0.X * E1.Y - E0.Y * E1.X;
+			if (FMath::Abs(Denom) < 1e-8f) continue;
+			float InvDenom = 1.0f / Denom;
+
+			for (int32 PY = IMinY; PY <= IMaxY; PY++)
+			{
+				for (int32 PX = IMinX; PX <= IMaxX; PX++)
+				{
+					float SX = (static_cast<float>(PX) + 0.5f) / GridSize;
+					float SY = (static_cast<float>(PY) + 0.5f) / GridSize;
+					FVector2f P(SX, SY);
+					FVector2f V = P - UV0;
+
+					float U = (V.X * E1.Y - V.Y * E1.X) * InvDenom;
+					float W = (E0.X * V.Y - E0.Y * V.X) * InvDenom;
+
+					if (U >= 0.0f && W >= 0.0f && (U + W) <= 1.0f)
+					{
+						int32 Idx = PY * GridSize + PX;
+						if (Grid[Idx] > 0)
+						{
+							OverlapHits++;
+						}
+						else
+						{
+							TotalHits++;
+						}
+						if (Grid[Idx] < 255) Grid[Idx]++;
+					}
+				}
+			}
+		}
+
+		if (TotalHits + OverlapHits == 0) return 0.0f;
+		return (static_cast<float>(OverlapHits) / static_cast<float>(TotalHits + OverlapHits)) * 100.0f;
+	}
+
+	// Count the vertices that carry more than one distinct UV in the channel -
+	// the topological definition of a UV seam. Only visible through the mesh
+	// description: the render-data vertex buffer is already split per vertex
+	// instance, so the grouping behind the seam is gone by then. Returns -1
+	// when the description or the channel is unavailable.
+	int32 CountUVSeams(const FMeshDescription* MeshDesc, int32 UVChannel)
+	{
+		if (!MeshDesc || UVChannel < 0) return -1;
+		const TAttributesSet<FVertexInstanceID>& InstanceAttributes = MeshDesc->VertexInstanceAttributes();
+		if (!InstanceAttributes.HasAttribute(MeshAttribute::VertexInstance::TextureCoordinate)) return -1;
+		if (UVChannel >= InstanceAttributes.GetAttributeChannelCount(MeshAttribute::VertexInstance::TextureCoordinate)) return -1;
+		const TVertexInstanceAttributesConstRef<FVector2f> UVs =
+			InstanceAttributes.GetAttributesRef<FVector2f>(MeshAttribute::VertexInstance::TextureCoordinate);
+
+		int32 SeamVertices = 0;
+		for (const FVertexID VertexID : MeshDesc->Vertices().GetElementIDs())
+		{
+			TSet<uint64> Distinct;
+			for (const FVertexInstanceID InstanceID : MeshDesc->GetVertexVertexInstances(VertexID))
+			{
+				const FVector2f UV = UVs.Get(InstanceID, UVChannel);
+				const int32 QX = FMath::RoundToInt(UV.X * 4096.0f);
+				const int32 QY = FMath::RoundToInt(UV.Y * 4096.0f);
+				Distinct.Add((static_cast<uint64>(static_cast<uint32>(QX)) << 32) | static_cast<uint32>(QY));
+			}
+			if (Distinct.Num() > 1) ++SeamVertices;
+		}
+		return SeamVertices;
+	}
+}
+
+// Per-LOD triangle/vertex/section counts plus the LOD switching screen size,
+// so a caller can plan LOD work without opening the mesh editor.
+TSharedPtr<FJsonValue> FAssetHandlers::GetMeshLods(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (auto Err = RequireString(Params, TEXT("assetPath"), AssetPath)) return Err;
+	REQUIRE_ASSET(UStaticMesh, Mesh, AssetPath);
+
+	FStaticMeshRenderData* RenderData = Mesh->GetRenderData();
+	if (!RenderData || RenderData->LODResources.Num() == 0)
+	{
+		return MCPError(TEXT("Mesh has no render data (empty or corrupt)"));
+	}
+
+	TArray<TSharedPtr<FJsonValue>> LodsArray;
+	LodsArray.Reserve(RenderData->LODResources.Num());
+	for (int32 i = 0; i < RenderData->LODResources.Num(); ++i)
+	{
+		const FStaticMeshLODResources& LOD = RenderData->LODResources[i];
+		TSharedPtr<FJsonObject> LodObj = MakeShared<FJsonObject>();
+		LodObj->SetNumberField(TEXT("index"), i);
+		// FPerPlatformFloat - the authored value lives in .Default.
+		LodObj->SetNumberField(TEXT("screenSize"), RenderData->ScreenSize[i].Default);
+		LodObj->SetNumberField(TEXT("triangles"), LOD.GetNumTriangles());
+		LodObj->SetNumberField(TEXT("vertices"), LOD.GetNumVertices());
+		LodObj->SetNumberField(TEXT("sections"), LOD.Sections.Num());
+		LodsArray.Add(MakeShared<FJsonValueObject>(LodObj));
+	}
+
+	auto Result = MCPSuccess();
+	Result->SetStringField(TEXT("assetPath"), AssetPath);
+	Result->SetNumberField(TEXT("lodCount"), LodsArray.Num());
+	Result->SetArrayField(TEXT("lods"), LodsArray);
+	return MCPResult(Result);
+}
+
+// Per-channel UV bounds, island count, seam count and an overlap estimate.
+// The overlap rasterization is skipped (overlapSkipped=true) for meshes too
+// large to pay for it.
+TSharedPtr<FJsonValue> FAssetHandlers::GetMeshUvs(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (auto Err = RequireString(Params, TEXT("assetPath"), AssetPath)) return Err;
+	const int32 LodIndex = OptionalInt(Params, TEXT("lod"), 0);
+	REQUIRE_ASSET(UStaticMesh, Mesh, AssetPath);
+
+	FStaticMeshRenderData* RenderData = Mesh->GetRenderData();
+	if (!RenderData || LodIndex < 0 || LodIndex >= RenderData->LODResources.Num())
+	{
+		return MCPError(FString::Printf(TEXT("Invalid LOD index %d (mesh has %d LODs)"), LodIndex, Mesh->GetNumLODs()));
+	}
+
+	const FStaticMeshLODResources& LOD = RenderData->LODResources[LodIndex];
+	const FStaticMeshVertexBuffer& VertexBuffer = LOD.VertexBuffers.StaticMeshVertexBuffer;
+	const int32 NumTexCoords = VertexBuffer.GetNumTexCoords();
+	const int32 NumVerts = LOD.GetNumVertices();
+	const int32 NumTris = LOD.GetNumTriangles();
+
+	if (NumTris > 500000)
+	{
+		UE_LOG(LogMCPBridge, Warning, TEXT("get_mesh_uvs on '%s' LOD %d with %d triangles - UV analysis may be slow"),
+			*AssetPath, LodIndex, NumTris);
+	}
+
+	// Seam counting needs the mesh description (see CountUVSeams). When the
+	// source description is not around, the seams field is left out rather
+	// than guessed.
+	FMeshDescription* MeshDesc = Mesh->GetMeshDescription(LodIndex);
+
+	TArray<TSharedPtr<FJsonValue>> ChannelsArray;
+	for (int32 Ch = 0; Ch < NumTexCoords; ++Ch)
+	{
+		TSharedPtr<FJsonObject> ChObj = MakeShared<FJsonObject>();
+		ChObj->SetNumberField(TEXT("index"), Ch);
+
+		FVector2f UVMin(FLT_MAX, FLT_MAX);
+		FVector2f UVMax(-FLT_MAX, -FLT_MAX);
+		for (int32 V = 0; V < NumVerts; V++)
+		{
+			FVector2f UV = VertexBuffer.GetVertexUV(V, Ch);
+			UVMin.X = FMath::Min(UVMin.X, UV.X);
+			UVMin.Y = FMath::Min(UVMin.Y, UV.Y);
+			UVMax.X = FMath::Max(UVMax.X, UV.X);
+			UVMax.Y = FMath::Max(UVMax.Y, UV.Y);
+		}
+
+		TSharedPtr<FJsonObject> BoundsObj = MakeShared<FJsonObject>();
+		TArray<TSharedPtr<FJsonValue>> MinArr;
+		MinArr.Add(MakeShared<FJsonValueNumber>(UVMin.X));
+		MinArr.Add(MakeShared<FJsonValueNumber>(UVMin.Y));
+		BoundsObj->SetArrayField(TEXT("min"), MinArr);
+		TArray<TSharedPtr<FJsonValue>> MaxArr;
+		MaxArr.Add(MakeShared<FJsonValueNumber>(UVMax.X));
+		MaxArr.Add(MakeShared<FJsonValueNumber>(UVMax.Y));
+		BoundsObj->SetArrayField(TEXT("max"), MaxArr);
+		ChObj->SetObjectField(TEXT("bounds"), BoundsObj);
+
+		ChObj->SetNumberField(TEXT("islands"), MeshUVAnalysis::CountUVIslands(LOD, Ch));
+		const int32 Seams = MeshUVAnalysis::CountUVSeams(MeshDesc, Ch);
+		if (Seams >= 0)
+		{
+			ChObj->SetNumberField(TEXT("seams"), Seams);
+		}
+
+		const float Overlap = MeshUVAnalysis::EstimateUVOverlap(LOD, Ch);
+		if (Overlap < 0.0f)
+		{
+			ChObj->SetBoolField(TEXT("overlapSkipped"), true);
+		}
+		else
+		{
+			ChObj->SetNumberField(TEXT("overlapPct"), FMath::RoundToFloat(Overlap * 10.0f) / 10.0f);
+		}
+
+		ChannelsArray.Add(MakeShared<FJsonValueObject>(ChObj));
+	}
+
+	auto Result = MCPSuccess();
+	Result->SetStringField(TEXT("assetPath"), AssetPath);
+	Result->SetNumberField(TEXT("lod"), LodIndex);
+	Result->SetNumberField(TEXT("uvChannels"), NumTexCoords);
+	Result->SetArrayField(TEXT("channels"), ChannelsArray);
+	return MCPResult(Result);
+}
+
+// Raw vertex positions and normals for one LOD, paginated. maxResults is
+// clamped to 1..5000 so one call cannot flood the socket; hasMore tells the
+// caller whether the tail of the LOD is still unread.
+TSharedPtr<FJsonValue> FAssetHandlers::GetVertexData(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (auto Err = RequireString(Params, TEXT("assetPath"), AssetPath)) return Err;
+	const int32 LodIndex = OptionalInt(Params, TEXT("lod"), 0);
+	const int32 Offset = FMath::Max(0, OptionalInt(Params, TEXT("offset"), 0));
+	const int32 MaxResults = FMath::Clamp(OptionalInt(Params, TEXT("maxResults"), 200), 1, 5000);
+	REQUIRE_ASSET(UStaticMesh, Mesh, AssetPath);
+
+	FStaticMeshRenderData* RenderData = Mesh->GetRenderData();
+	if (!RenderData || LodIndex < 0 || LodIndex >= RenderData->LODResources.Num())
+	{
+		return MCPError(FString::Printf(TEXT("Invalid LOD index %d (mesh has %d LODs)"), LodIndex, Mesh->GetNumLODs()));
+	}
+
+	const FStaticMeshLODResources& LOD = RenderData->LODResources[LodIndex];
+	const int32 TotalVerts = LOD.GetNumVertices();
+
+	const int32 ClampedOffset = FMath::Clamp(Offset, 0, TotalVerts);
+	const int32 End = FMath::Min(ClampedOffset + MaxResults, TotalVerts);
+	const int32 Count = End - ClampedOffset;
+
+	const FPositionVertexBuffer& PosBuffer = LOD.VertexBuffers.PositionVertexBuffer;
+	const FStaticMeshVertexBuffer& VertBuffer = LOD.VertexBuffers.StaticMeshVertexBuffer;
+
+	TArray<TSharedPtr<FJsonValue>> VertArray;
+	VertArray.Reserve(Count);
+	for (int32 V = ClampedOffset; V < End; V++)
+	{
+		TSharedPtr<FJsonObject> VObj = MakeShared<FJsonObject>();
+
+		const FVector3f Pos = PosBuffer.VertexPosition(V);
+		TArray<TSharedPtr<FJsonValue>> PosArr;
+		PosArr.Add(MakeShared<FJsonValueNumber>(Pos.X));
+		PosArr.Add(MakeShared<FJsonValueNumber>(Pos.Y));
+		PosArr.Add(MakeShared<FJsonValueNumber>(Pos.Z));
+		VObj->SetArrayField(TEXT("position"), PosArr);
+
+		// The tangent-space Z axis is the normal the renderer uses.
+		const FVector4f Normal = VertBuffer.VertexTangentZ(V);
+		TArray<TSharedPtr<FJsonValue>> NormalArr;
+		NormalArr.Add(MakeShared<FJsonValueNumber>(Normal.X));
+		NormalArr.Add(MakeShared<FJsonValueNumber>(Normal.Y));
+		NormalArr.Add(MakeShared<FJsonValueNumber>(Normal.Z));
+		VObj->SetArrayField(TEXT("normal"), NormalArr);
+
+		VertArray.Add(MakeShared<FJsonValueObject>(VObj));
+	}
+
+	auto Result = MCPSuccess();
+	Result->SetStringField(TEXT("assetPath"), AssetPath);
+	Result->SetNumberField(TEXT("lod"), LodIndex);
+	Result->SetNumberField(TEXT("totalVertices"), TotalVerts);
+	Result->SetNumberField(TEXT("offset"), ClampedOffset);
+	Result->SetNumberField(TEXT("count"), Count);
+	Result->SetBoolField(TEXT("hasMore"), End < TotalVerts);
+	Result->SetArrayField(TEXT("vertices"), VertArray);
+	return MCPResult(Result);
+}
+
+// Quality report for one LOD: degenerate triangles, duplicated vertices,
+// non-manifold edges, loose vertices, open borders, UV overlap, material
+// count and vertex-color presence, rolled into an issues[] list and a 0-100
+// score. Topology reads the mesh description and is skipped (-1) when it is
+// unavailable or the LOD is too large for it.
+TSharedPtr<FJsonValue> FAssetHandlers::AnalyzeMeshQuality(const TSharedPtr<FJsonObject>& Params)
+{
+	FString AssetPath;
+	if (auto Err = RequireString(Params, TEXT("assetPath"), AssetPath)) return Err;
+	const int32 LodIndex = OptionalInt(Params, TEXT("lod"), 0);
+	REQUIRE_ASSET(UStaticMesh, Mesh, AssetPath);
+
+	FStaticMeshRenderData* RenderData = Mesh->GetRenderData();
+	if (!RenderData || LodIndex < 0 || LodIndex >= RenderData->LODResources.Num())
+	{
+		return MCPError(FString::Printf(TEXT("Invalid LOD index %d (mesh has %d LODs)"), LodIndex, Mesh->GetNumLODs()));
+	}
+
+	const FStaticMeshLODResources& LOD = RenderData->LODResources[LodIndex];
+	const int32 NumTris = LOD.GetNumTriangles();
+	const int32 NumVerts = LOD.GetNumVertices();
+
+	if (NumTris > 1000000)
+	{
+		UE_LOG(LogMCPBridge, Warning, TEXT("analyze_mesh_quality on '%s' LOD %d with %d triangles - analysis may be slow"),
+			*AssetPath, LodIndex, NumTris);
+	}
+
+	auto Result = MCPSuccess();
+	Result->SetStringField(TEXT("assetPath"), AssetPath);
+	Result->SetNumberField(TEXT("lod"), LodIndex);
+
+	auto Metrics = MakeShared<FJsonObject>();
+	TArray<TSharedPtr<FJsonValue>> Issues;
+	int32 OverallScore = 100;
+
+	Metrics->SetNumberField(TEXT("triangles"), NumTris);
+	Metrics->SetNumberField(TEXT("vertices"), NumVerts);
+
+	// Degenerate triangles: cross-product area against an epsilon.
+	int32 DegenerateTris = 0;
+	{
+		FIndexArrayView Indices = LOD.IndexBuffer.GetArrayView();
+		const FPositionVertexBuffer& PosBuffer = LOD.VertexBuffers.PositionVertexBuffer;
+
+		for (int32 T = 0; T < NumTris; T++)
+		{
+			uint32 I0 = Indices[T * 3 + 0];
+			uint32 I1 = Indices[T * 3 + 1];
+			uint32 I2 = Indices[T * 3 + 2];
+
+			FVector3f P0 = PosBuffer.VertexPosition(I0);
+			FVector3f P1 = PosBuffer.VertexPosition(I1);
+			FVector3f P2 = PosBuffer.VertexPosition(I2);
+
+			FVector3f Cross = FVector3f::CrossProduct(P1 - P0, P2 - P0);
+			float Area = Cross.Size() * 0.5f;
+			if (Area < 1e-6f)
+			{
+				DegenerateTris++;
+			}
+		}
+	}
+	Metrics->SetNumberField(TEXT("degenerateTriangles"), DegenerateTris);
+	if (DegenerateTris > 0)
+	{
+		auto Issue = MakeShared<FJsonObject>();
+		Issue->SetStringField(TEXT("type"), TEXT("degenerate_triangles"));
+		Issue->SetStringField(TEXT("severity"), DegenerateTris > 10 ? TEXT("warning") : TEXT("info"));
+		Issue->SetStringField(TEXT("message"), FString::Printf(TEXT("%d degenerate triangles detected (area < epsilon)"), DegenerateTris));
+		Issues.Add(MakeShared<FJsonValueObject>(Issue));
+		OverallScore -= FMath::Min(DegenerateTris, 20);
+	}
+
+	// Duplicated vertices: positions quantized to 0.01 cm collide in a hash.
+	int32 DuplicateVerts = 0;
+	{
+		const FPositionVertexBuffer& PosBuffer = LOD.VertexBuffers.PositionVertexBuffer;
+		TMap<uint64, int32> SpatialHash;
+		SpatialHash.Reserve(NumVerts);
+
+		for (int32 V = 0; V < NumVerts; V++)
+		{
+			FVector3f Pos = PosBuffer.VertexPosition(V);
+			int32 QX = FMath::RoundToInt(Pos.X * 100.0f);
+			int32 QY = FMath::RoundToInt(Pos.Y * 100.0f);
+			int32 QZ = FMath::RoundToInt(Pos.Z * 100.0f);
+			uint64 Key = HashCombine(GetTypeHash(QX), HashCombine(GetTypeHash(QY), GetTypeHash(QZ)));
+
+			if (SpatialHash.Contains(Key))
+			{
+				DuplicateVerts++;
+			}
+			else
+			{
+				SpatialHash.Add(Key, V);
+			}
+		}
+	}
+	Metrics->SetNumberField(TEXT("duplicateVertices"), DuplicateVerts);
+	if (DuplicateVerts > NumVerts / 10)
+	{
+		auto Issue = MakeShared<FJsonObject>();
+		Issue->SetStringField(TEXT("type"), TEXT("excessive_duplicate_vertices"));
+		Issue->SetStringField(TEXT("severity"), TEXT("info"));
+		Issue->SetStringField(TEXT("message"), FString::Printf(TEXT("%d duplicate vertices (%.1f%% of total)"),
+			DuplicateVerts, (float)DuplicateVerts / FMath::Max(NumVerts, 1) * 100.0f));
+		Issues.Add(MakeShared<FJsonValueObject>(Issue));
+		OverallScore -= 5;
+	}
+
+	int32 NumLODs = Mesh->GetNumLODs();
+	Metrics->SetNumberField(TEXT("lodCount"), NumLODs);
+	if (NumLODs < 2 && NumTris > 5000)
+	{
+		auto Issue = MakeShared<FJsonObject>();
+		Issue->SetStringField(TEXT("type"), TEXT("missing_lods"));
+		Issue->SetStringField(TEXT("severity"), TEXT("warning"));
+		Issue->SetStringField(TEXT("message"), FString::Printf(TEXT("Mesh has %d triangles but only 1 LOD"), NumTris));
+		Issues.Add(MakeShared<FJsonValueObject>(Issue));
+		OverallScore -= 15;
+	}
+
+	const float Overlap = MeshUVAnalysis::EstimateUVOverlap(LOD, 0);
+	if (Overlap >= 0.0f)
+	{
+		Metrics->SetNumberField(TEXT("uv0OverlapPct"), FMath::RoundToFloat(Overlap * 10.0f) / 10.0f);
+		if (Overlap > 5.0f)
+		{
+			auto Issue = MakeShared<FJsonObject>();
+			Issue->SetStringField(TEXT("type"), TEXT("uv_overlap"));
+			Issue->SetStringField(TEXT("severity"), Overlap > 20.0f ? TEXT("warning") : TEXT("info"));
+			Issue->SetStringField(TEXT("message"), FString::Printf(TEXT("UV channel 0 has %.1f%% overlap"), Overlap));
+			Issues.Add(MakeShared<FJsonValueObject>(Issue));
+			OverallScore -= FMath::Min(static_cast<int32>(Overlap / 2.0f), 15);
+		}
+	}
+
+	const int32 MatCount = Mesh->GetStaticMaterials().Num();
+	Metrics->SetNumberField(TEXT("materialCount"), MatCount);
+	if (MatCount > 4)
+	{
+		auto Issue = MakeShared<FJsonObject>();
+		Issue->SetStringField(TEXT("type"), TEXT("high_material_count"));
+		Issue->SetStringField(TEXT("severity"), TEXT("info"));
+		Issue->SetStringField(TEXT("message"), FString::Printf(TEXT("Mesh uses %d materials - consider merging for fewer draw calls"), MatCount));
+		Issues.Add(MakeShared<FJsonValueObject>(Issue));
+		OverallScore -= (MatCount - 4) * 2;
+	}
+
+	// Topology via the mesh description: non-manifold edges (>2 triangles),
+	// open border edges (1 triangle) and orphaned vertices. The fields carry
+	// -1 when the description is missing or the LOD is beyond the cap, so a
+	// caller can tell "checked and clean" from "not checked".
+	int32 NonManifoldEdges = 0;
+	int32 LooseVertices = 0;
+	int32 OpenBorderEdges = 0;
+	bool bTopologySkipped = false;
+
+	static constexpr int32 TopologyTriangleLimit = 500000;
+	if (NumTris > TopologyTriangleLimit)
+	{
+		bTopologySkipped = true;
+		NonManifoldEdges = -1;
+		LooseVertices = -1;
+		OpenBorderEdges = -1;
+	}
+	else
+	{
+		FMeshDescription* MeshDesc = Mesh->GetMeshDescription(LodIndex);
+		if (MeshDesc)
+		{
+			// Connectivity queries need the indexers built; they are cached,
+			// so the first caller pays for them once.
+			MeshDesc->BuildIndexers();
+
+			for (const FEdgeID EdgeID : MeshDesc->Edges().GetElementIDs())
+			{
+				const int32 NumConnectedTris = MeshDesc->GetNumEdgeConnectedTriangles(EdgeID);
+				if (NumConnectedTris > 2)
+				{
+					NonManifoldEdges++;
+				}
+				else if (NumConnectedTris == 1)
+				{
+					OpenBorderEdges++;
+				}
+			}
+
+			for (const FVertexID VertexID : MeshDesc->Vertices().GetElementIDs())
+			{
+				if (MeshDesc->IsVertexOrphaned(VertexID))
+				{
+					LooseVertices++;
+				}
+			}
+		}
+		else
+		{
+			bTopologySkipped = true;
+			NonManifoldEdges = -1;
+			LooseVertices = -1;
+			OpenBorderEdges = -1;
+		}
+	}
+
+	Metrics->SetNumberField(TEXT("nonManifoldEdges"), NonManifoldEdges);
+	Metrics->SetNumberField(TEXT("looseVertices"), LooseVertices);
+	Metrics->SetNumberField(TEXT("openBorderEdges"), OpenBorderEdges);
+
+	if (!bTopologySkipped)
+	{
+		if (NonManifoldEdges > 0)
+		{
+			auto Issue = MakeShared<FJsonObject>();
+			Issue->SetStringField(TEXT("type"), TEXT("non_manifold_edges"));
+			Issue->SetStringField(TEXT("severity"), TEXT("warning"));
+			Issue->SetStringField(TEXT("message"), FString::Printf(TEXT("%d non-manifold edges detected (>2 connected triangles)"), NonManifoldEdges));
+			Issues.Add(MakeShared<FJsonValueObject>(Issue));
+			OverallScore -= FMath::Min(NonManifoldEdges * 3, 20);
+		}
+
+		if (LooseVertices > 0)
+		{
+			auto Issue = MakeShared<FJsonObject>();
+			Issue->SetStringField(TEXT("type"), TEXT("loose_vertices"));
+			Issue->SetStringField(TEXT("severity"), LooseVertices > 50 ? TEXT("warning") : TEXT("info"));
+			Issue->SetStringField(TEXT("message"), FString::Printf(TEXT("%d loose vertices (not connected to any polygon)"), LooseVertices));
+			Issues.Add(MakeShared<FJsonValueObject>(Issue));
+			OverallScore -= FMath::Min(LooseVertices, 10);
+		}
+
+		if (OpenBorderEdges > 0)
+		{
+			auto Issue = MakeShared<FJsonObject>();
+			Issue->SetStringField(TEXT("type"), TEXT("open_border_edges"));
+			Issue->SetStringField(TEXT("severity"), TEXT("info"));
+			Issue->SetStringField(TEXT("message"), FString::Printf(TEXT("%d open border edges (mesh has holes)"), OpenBorderEdges));
+			Issues.Add(MakeShared<FJsonValueObject>(Issue));
+			OverallScore -= FMath::Min(OpenBorderEdges / 2, 10);
+		}
+	}
+
+	// A mesh without a color stream is a fact worth reporting, not an error.
+	Metrics->SetBoolField(TEXT("hasVertexColors"), LOD.bHasColorVertexData != 0);
+
+	Result->SetObjectField(TEXT("metrics"), Metrics);
+	Result->SetArrayField(TEXT("issues"), Issues);
+	Result->SetNumberField(TEXT("overallScore"), FMath::Max(OverallScore, 0));
+
+	return MCPResult(Result);
+}
+
+// Scalar comparison of two mesh assets (StaticMesh or SkeletalMesh): per
+// metric, both values, the difference and its percentage. equal is true when
+// every comparable metric matched, so a caller gets one boolean to branch on
+// plus the deltas to explain it. Attribute-level comparison (vertex colors,
+// UVs) is a separate concern handled by compareAttributes in a sibling action.
+TSharedPtr<FJsonValue> FAssetHandlers::CompareMeshes(const TSharedPtr<FJsonObject>& Params)
+{
+	FString PathA;
+	if (auto Err = RequireString(Params, TEXT("assetPathA"), PathA)) return Err;
+	FString PathB;
+	if (auto Err = RequireString(Params, TEXT("assetPathB"), PathB)) return Err;
+
+	auto LoadAnyMesh = [](const FString& AssetPath, FString& OutError) -> UObject*
+	{
+		UObject* Obj = LoadAssetByPath<UStaticMesh>(AssetPath);
+		if (!Obj)
+		{
+			Obj = LoadAssetByPath<USkeletalMesh>(AssetPath);
+		}
+		if (!Obj)
+		{
+			OutError = FString::Printf(TEXT("Mesh not found at '%s' (tried StaticMesh and SkeletalMesh)"), *AssetPath);
+		}
+		return Obj;
+	};
+
+	FString ErrorA;
+	UObject* ObjA = LoadAnyMesh(PathA, ErrorA);
+	if (!ObjA) return MCPError(ErrorA);
+	FString ErrorB;
+	UObject* ObjB = LoadAnyMesh(PathB, ErrorB);
+	if (!ObjB) return MCPError(ErrorB);
+
+	auto ExtractMetrics = [](UObject* Obj) -> TSharedPtr<FJsonObject>
+	{
+		auto M = MakeShared<FJsonObject>();
+		if (UStaticMesh* SM = Cast<UStaticMesh>(Obj))
+		{
+			FStaticMeshRenderData* RD = SM->GetRenderData();
+			if (RD && RD->LODResources.Num() > 0)
+			{
+				M->SetNumberField(TEXT("triangles"), RD->LODResources[0].GetNumTriangles());
+				M->SetNumberField(TEXT("vertices"), RD->LODResources[0].GetNumVertices());
+			}
+			FBoxSphereBounds Bounds = SM->GetBounds();
+			FVector Extent = Bounds.BoxExtent * 2.0;
+			M->SetNumberField(TEXT("boundsVolume"), Extent.X * Extent.Y * Extent.Z);
+			M->SetNumberField(TEXT("materialCount"), SM->GetStaticMaterials().Num());
+			M->SetNumberField(TEXT("lodCount"), SM->GetNumLODs());
+		}
+		else if (USkeletalMesh* SK = Cast<USkeletalMesh>(Obj))
+		{
+			FSkeletalMeshRenderData* RD = SK->GetResourceForRendering();
+			if (RD && RD->LODRenderData.Num() > 0)
+			{
+				M->SetNumberField(TEXT("triangles"), RD->LODRenderData[0].GetTotalFaces());
+				M->SetNumberField(TEXT("vertices"), RD->LODRenderData[0].GetNumVertices());
+			}
+			FBoxSphereBounds Bounds = SK->GetBounds();
+			FVector Extent = Bounds.BoxExtent * 2.0;
+			M->SetNumberField(TEXT("boundsVolume"), Extent.X * Extent.Y * Extent.Z);
+			M->SetNumberField(TEXT("materialCount"), SK->GetMaterials().Num());
+			M->SetNumberField(TEXT("lodCount"), SK->GetLODNum());
+		}
+		return M;
+	};
+
+	const TSharedPtr<FJsonObject> MetricsA = ExtractMetrics(ObjA);
+	const TSharedPtr<FJsonObject> MetricsB = ExtractMetrics(ObjB);
+
+	auto Result = MCPSuccess();
+	Result->SetStringField(TEXT("meshA"), PathA);
+	Result->SetStringField(TEXT("meshB"), PathB);
+
+	auto Delta = MakeShared<FJsonObject>();
+	int32 ComparableMetrics = 0;
+	int32 DifferentMetrics = 0;
+
+	auto BuildDelta = [&](const TCHAR* FieldName)
+	{
+		if (!MetricsA->HasField(FieldName) || !MetricsB->HasField(FieldName))
+		{
+			return;
+		}
+		const double ValA = MetricsA->GetNumberField(FieldName);
+		const double ValB = MetricsB->GetNumberField(FieldName);
+		auto D = MakeShared<FJsonObject>();
+		D->SetNumberField(TEXT("a"), ValA);
+		D->SetNumberField(TEXT("b"), ValB);
+		D->SetNumberField(TEXT("delta"), ValB - ValA);
+		if (FMath::Abs(ValA) > 0.001)
+		{
+			D->SetNumberField(TEXT("deltaPct"), ((ValB - ValA) / ValA) * 100.0);
+		}
+		Delta->SetObjectField(FieldName, D);
+		++ComparableMetrics;
+		if (ValB != ValA) ++DifferentMetrics;
+	};
+
+	BuildDelta(TEXT("triangles"));
+	BuildDelta(TEXT("vertices"));
+	BuildDelta(TEXT("boundsVolume"));
+	BuildDelta(TEXT("materialCount"));
+	BuildDelta(TEXT("lodCount"));
+
+	Result->SetBoolField(TEXT("equal"), ComparableMetrics > 0 && DifferentMetrics == 0);
+	Result->SetObjectField(TEXT("delta"), Delta);
 	return MCPResult(Result);
 }
