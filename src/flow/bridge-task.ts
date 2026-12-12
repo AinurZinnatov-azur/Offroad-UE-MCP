@@ -35,16 +35,19 @@ export class BridgeTask extends UeMcpTask {
     }
     const raw = await this.bridge.call(method as string, params);
 
-    if (typeof raw !== "object" || raw === null) {
-      return { success: true, data: { result: raw } };
-    }
-
-    // Pass the response through intact; the rollback descriptor is part of the
-    // documented response shape, not an internal field to be consumed here.
-    const obj = raw as Record<string, unknown>;
-    const result: TaskResult = { success: true, data: obj };
-    const record = liftRollback(obj.rollback);
-    if (record) result.rollback = record;
-    return result;
+    return bridgeResult(raw);
   }
+}
+
+/** A JSON-RPC result can still be an editor refusal. Keep partial data. */
+export function bridgeResult(raw: unknown): TaskResult {
+  const data = typeof raw === "object" && raw !== null
+    ? raw as Record<string, unknown> : { result: raw };
+  if (data.success === false) {
+    return { success: false, data, error: new Error(typeof data.error === "string" ? data.error : "Editor reported failure") };
+  }
+  const result: TaskResult = { success: true, data };
+  const record = liftRollback(data.rollback);
+  if (record) result.rollback = record;
+  return result;
 }

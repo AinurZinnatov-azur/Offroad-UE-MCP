@@ -49,11 +49,28 @@ export function splitDescription(description: string): { summary: string; catalo
   };
 }
 
-/** One "- action: description" line per action in a tool. */
-function actionLines(tool: ToolDef): string[] {
-  return Object.entries(tool.actions).map(([name, spec]) =>
-    spec.description ? `- ${name}: ${spec.description}` : `- ${name}`,
-  );
+/** Page discovery by encoded response size, including pretty printing. */
+function describePage(tool: ToolDef, offset: unknown, method: unknown, prefix = "- ") {
+  if (typeof method === "string" && method) {
+    const spec = Object.hasOwn(tool.actions, method) ? tool.actions[method] : undefined;
+    if (!spec) throw new McpError(ErrorCode.UNKNOWN_ACTION, "Unknown action " + method);
+    return { category: tool.name, method, description: spec.description };
+  }
+  const entries = Object.entries(tool.actions);
+  const start = typeof offset === "number" && Number.isSafeInteger(offset) && offset > 0 ? offset : 0;
+  const actions: string[] = [];
+  const page = { category: tool.name, count: entries.length, actions, detail: "Pass " + (prefix ? "describeMethod" : "method") + " for full details" };
+  for (let i = start; i < entries.length; i++) {
+    const [name, spec] = entries[i];
+    const summary = spec.description?.replace(/\s+/g, " ").trim();
+    const line = prefix + name + (summary ? ": " + summary : "");
+    actions.push(line.length > 120 ? line.slice(0, 117) + "..." : line);
+    if (Buffer.byteLength(JSON.stringify(page, null, 2)) > 8100) {
+      actions.pop();
+      return { ...page, nextOffset: i };
+    }
+  }
+  return page;
 }
 
 /** Produce the lean variant of a single category tool (non-mutating). */
@@ -63,10 +80,9 @@ function leanTool(tool: ToolDef): ToolDef {
   // Preserve any pre-existing describe action rather than clobber it.
   const actions: Record<string, ActionSpec> = { ...tool.actions };
   if (!actions.describe) {
-    const lines = actionLines(tool);
     actions.describe = {
       description: `List every action in the ${tool.name} category with its description (lean-mode discovery).`,
-      handler: async () => ({ category: tool.name, count: lines.length, actions: lines }),
+      handler: async (_ctx, p) => describePage(tool, p.describeOffset, p.describeMethod),
     };
   }
 
@@ -82,6 +98,8 @@ function leanTool(tool: ToolDef): ToolDef {
     actions,
     schema: {
       ...tool.schema,
+      describeOffset: z.number().int().nonnegative().optional().describe("describe: resume at nextOffset"),
+      describeMethod: z.string().optional().describe("describe: full details for one method"),
       action: z.enum(actionNames).describe("Action to perform"),
     },
   };
@@ -162,8 +180,7 @@ export function buildCatalogTool(tools: ToolDef[]): ToolDef {
         if (!tool) {
           return { error: `Unknown category "${category}". Use catalog(action="list_categories").`, categories: summaries.map((s) => s.category) };
         }
-        const lines = actionLines(tool);
-        return { category, count: lines.length, actions: lines };
+        return describePage(tool, p.describeOffset, p.describeMethod);
       },
     },
     list_categories: {
@@ -178,6 +195,8 @@ export function buildCatalogTool(tools: ToolDef[]): ToolDef {
     actions,
     undefined,
     {
+      describeOffset: z.number().int().nonnegative().optional().describe("describe: resume at nextOffset"),
+      describeMethod: z.string().optional().describe("describe: full details for one method"),
       query: z.string().optional().describe("Keyword query for action=search"),
       category: z.string().optional().describe("Category name for action=describe"),
       limit: z.number().int().min(1).max(100).optional().describe("Max results for action=search (default 20)"),
@@ -225,6 +244,7 @@ export const MICRO_GATEWAY_CALL = "call";
  */
 function filterFields(result: unknown, fields: unknown): unknown {
   if (!Array.isArray(fields) || result === null || typeof result !== "object") return result;
+  if ((result as Record<string, unknown>).success === false) return result;
   const out: Record<string, unknown> = {};
   for (const key of fields) {
     if (typeof key === "string" && key in (result as Record<string, unknown>)) {
@@ -255,11 +275,8 @@ export function buildMicroGateway(tools: ToolDef[]): ToolDef {
         if (!tool) {
           return { error: `Unknown category "${category}".`, categories: summaries.map((s) => s.category) };
         }
-        return {
-          category,
-          actions: Object.entries(tool.actions).map(([name, s]) => (s.description ? `${name}: ${s.description}` : name)),
-          call: `tools(action="call", category="${category}", method="<action>", args={ ... })`,
-        };
+        return { ...describePage(tool, p.offset, p.method, ""),
+          call: 'tools(action="call", category, method, args)' };
       },
     },
     call: {
@@ -280,10 +297,13 @@ export function buildMicroGateway(tools: ToolDef[]): ToolDef {
           throw new McpError(ErrorCode.UNKNOWN_ACTION, `Unknown action "${method}" on ${category}.${hint} Use tools(action="describe", category="${category}").`);
         }
         const args = p.args && typeof p.args === "object" ? (p.args as Record<string, unknown>) : {};
+        // The gateway historically used nested args.action for Enhanced Input.
+        const input = category === "editor" && (method === "pie_inject_input_action" || method === "pie_release_input")
+          ? { ...args, inputAction: args.inputAction ?? args.action } : args;
         const result = spec.handler
           ? await spec.handler(ctx, args)
           : spec.bridge
-            ? await ctx.bridge.call(spec.bridge, spec.mapParams ? spec.mapParams(args) : args, spec.timeoutMs)
+            ? await ctx.bridge.call(spec.bridge, spec.mapParams ? spec.mapParams(input) : input, spec.timeoutMs)
             : null;
         if (!spec.handler && !spec.bridge) {
           throw new McpError(ErrorCode.NO_HANDLER, `Action ${category}.${method} has no handler.`);
@@ -300,7 +320,8 @@ export function buildMicroGateway(tools: ToolDef[]): ToolDef {
     undefined,
     {
       category: z.string().optional().describe('Category name for describe/call, e.g. "blueprint"'),
-      method: z.string().optional().describe('Action name for call, e.g. "create"'),
+      offset: z.number().int().nonnegative().optional().describe("describe: resume at nextOffset"),
+      method: z.string().optional().describe("Action name for call or describe details"),
       args: z.record(z.unknown()).optional().describe("Params object passed to the called action"),
       fields: z.array(z.string()).optional().describe("Keep only these top-level result keys in the call response"),
     },

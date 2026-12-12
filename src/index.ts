@@ -575,6 +575,7 @@ async function main() {
           return {
             content: withUpgradeNotice([
               { type: "text" as const, text: `Error [TASK_FAILED]: ${msg}` },
+              ...(result.data ? [{ type: "text" as const, text: JSON.stringify(result.data) }] : []),
               ...machineErrorBlock(result.error),
               ...attribution(session),
             ]),
