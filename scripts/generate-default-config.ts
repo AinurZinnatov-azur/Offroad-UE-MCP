@@ -13,28 +13,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { projectTool } from "../src/tools/project.js";
-import { assetTool } from "../src/tools/asset.js";
-import { blueprintTool } from "../src/tools/blueprint.js";
-import { levelTool } from "../src/tools/level.js";
-import { materialTool } from "../src/tools/material.js";
-import { foliageTool } from "../src/tools/foliage.js";
-import { niagaraTool } from "../src/tools/niagara.js";
-import { widgetTool } from "../src/tools/widget.js";
-import { editorTool } from "../src/tools/editor.js";
-import { reflectionTool } from "../src/tools/reflection.js";
-import { gameplayTool } from "../src/tools/gameplay.js";
-import { networkingTool } from "../src/tools/networking.js";
-import { statetreeTool } from "../src/tools/statetree.js";
-import type { ToolDef } from "../src/types.js";
+import { ALL_TOOLS } from "../src/tools.js";
 import { buildDefaults } from "../src/flow/loader.js";
-
-const ALL_TOOLS: ToolDef[] = [
-  projectTool, assetTool, blueprintTool, levelTool, materialTool,
-  foliageTool, niagaraTool,
-  widgetTool, editorTool, reflectionTool, gameplayTool,
-  networkingTool, statetreeTool,
-];
 
 function generate(): string {
   const lines: string[] = [];
@@ -54,19 +34,15 @@ function generate(): string {
     for (const [actionName, spec] of Object.entries(tool.actions)) {
       const taskName = `${tool.name}.${actionName}`;
       const desc = spec.description;
-      const isBridge = !!spec.bridge;
-      // Handler tasks are registered by name; bridge tasks use the generic class_path
-      const classPath = isBridge ? "ue-mcp.bridge" : taskName;
+      // Resolve the registered per-action factory just like buildDefaults.
+      // Generic bridge tasks would bypass parameter mapping and deadlines.
+      const classPath = taskName;
 
       lines.push(`  ${taskName}:`);
       lines.push(`    class_path: ${classPath}`);
       lines.push(`    group: ${tool.name}`);
       if (desc) {
         lines.push(`    description: ${yamlString(desc)}`);
-      }
-      if (isBridge) {
-        lines.push(`    options:`);
-        lines.push(`      method: ${spec.bridge}`);
       }
     }
   }
