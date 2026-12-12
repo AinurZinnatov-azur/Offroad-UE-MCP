@@ -232,6 +232,20 @@ void FMCPEngineStatus::SetPhase(const FString& InPhase)
 	Phase = InPhase;
 }
 
+void FMCPEngineStatus::SetNativeDialog(bool bActive, const FString& Title, const FString& Message)
+{
+	FScopeLock Lock(&Mutex);
+	bNativeDialog = bActive;
+	NativeTitle = Title;
+	NativeMessage = Message.Left(1500);
+}
+
+bool FMCPEngineStatus::IsWaitingForOperator() const
+{
+	FScopeLock Lock(&Mutex);
+	return bNativeDialog;
+}
+
 void FMCPEngineStatus::SetModalProvider(FModalProvider Provider)
 {
 	ModalProvider = MoveTemp(Provider);
@@ -412,7 +426,16 @@ TSharedPtr<FJsonObject> FMCPEngineStatus::Snapshot() const
 		Out->SetField(TEXT("slowTask"), MakeShared<FJsonValueNull>());
 	}
 
-	if (bModalActive)
+	if (bNativeDialog)
+	{
+		auto Modal = MakeShared<FJsonObject>();
+		Modal->SetStringField(TEXT("title"), NativeTitle);
+		Modal->SetStringField(TEXT("message"), NativeMessage);
+		Modal->SetBoolField(TEXT("requiresOperator"), true);
+		Modal->SetArrayField(TEXT("buttons"), TArray<TSharedPtr<FJsonValue>>());
+		Out->SetObjectField(TEXT("modal"), Modal);
+	}
+	else if (bModalActive)
 	{
 		TSharedPtr<FJsonObject> Modal = MakeShared<FJsonObject>();
 		Modal->SetStringField(TEXT("title"), ModalTitle);

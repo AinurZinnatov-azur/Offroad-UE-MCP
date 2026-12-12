@@ -1496,6 +1496,18 @@ FString FMCPBridgeServer::ProcessMessage(const FString& Message)
 		return CreateJsonRpcResponse(Request, MakeShared<FJsonValueObject>(Cleared));
 	}
 
+	// A platform message box does not pump Slate. Do not enqueue calls that
+	// could execute unexpectedly after the operator dismisses it.
+	if (FMCPEngineStatus::Get().IsWaitingForOperator())
+	{
+		auto Blocked = MakeShared<FJsonObject>();
+		Blocked->SetBoolField(TEXT("success"), false);
+		Blocked->SetBoolField(TEXT("requiresOperator"), true);
+		Blocked->SetStringField(TEXT("error"), TEXT("Native dialog requires an operator. See get_engine_state."));
+		Blocked->SetObjectField(TEXT("engineState"), FMCPEngineStatus::Get().Snapshot());
+		return CreateJsonRpcResponse(Request, MakeShared<FJsonValueObject>(Blocked));
+	}
+
 	// Execute handler on game thread
 	FMCPHandlerRegistry::FHandlerFunction Handler = [this, Method](const TSharedPtr<FJsonObject>& HandlerParams) -> TSharedPtr<FJsonValue>
 	{

@@ -2,6 +2,7 @@
 
 #include "BridgeParamEcho.h"
 #include "BridgeServer.h"
+#include "MCPEngineStatus.h"
 #include "BridgeStateFiles.h"
 #include "MCPHandlerRegistration.h"
 #include "Dom/JsonObject.h"
@@ -133,6 +134,24 @@ namespace
 // ─────────────────────────────────────────────────────────────────────────────
 // 0.1 Inbound frame reassembly
 // ─────────────────────────────────────────────────────────────────────────────
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMCPNativeDialogStatusTest, "UE.MCP.Bridge.NativeDialog",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FMCPNativeDialogStatusTest::RunTest(const FString& Parameters)
+{
+	auto& Status = FMCPEngineStatus::Get();
+	Status.SetNativeDialog(true, TEXT("Test title"), TEXT("Test message"));
+	const auto Snapshot = Status.Snapshot();
+	TestTrue(TEXT("native dialog blocks dispatch"), Status.IsWaitingForOperator());
+	Status.SetNativeDialog(false);
+	TestFalse(TEXT("dispatch resumes"), Status.IsWaitingForOperator());
+	const TSharedPtr<FJsonObject>* Modal = nullptr;
+	bool bOperator = false;
+	TestTrue(TEXT("operator requirement in snapshot"), Snapshot->TryGetObjectField(TEXT("modal"), Modal)
+		&& (*Modal)->TryGetBoolField(TEXT("requiresOperator"), bOperator) && bOperator);
+	return true;
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FMCPBridgeFrameReassemblyTest,

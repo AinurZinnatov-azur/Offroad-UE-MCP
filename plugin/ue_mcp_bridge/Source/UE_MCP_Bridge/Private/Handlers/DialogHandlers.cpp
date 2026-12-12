@@ -1,4 +1,5 @@
 #include "DialogHandlers.h"
+#include "MCPEngineStatus.h"
 #include "UE_MCP_BridgeModule.h"
 #include "HandlerRegistry.h"
 #include "HandlerUtils.h"
@@ -126,10 +127,12 @@ EAppReturnType::Type FDialogHandlers::HandleModalDialog(EAppMsgType::Type MsgTyp
 	if (!FMCPGameThreadExecutor::IsHandlerInFlight())
 	{
 		UE_LOG(LogMCPBridge, Log, TEXT("[UE-MCP] User-initiated dialog passed through (no bridge request in flight): title='%s'"), *TitleStr);
+		FMCPEngineStatus::Get().SetNativeDialog(true, TitleStr, MessageStr);
 		FCoreDelegates::ModalMessageDialog.Unbind();
 		const EAppReturnType::Type UserAnswer = FMessageDialog::Open(MsgType, Text, Title);
 		// Reattach for subsequent dialogs.
 		FCoreDelegates::ModalMessageDialog.BindStatic(&FDialogHandlers::HandleModalDialogV2);
+		FMCPEngineStatus::Get().SetNativeDialog(false);
 		return UserAnswer;
 	}
 
@@ -486,7 +489,7 @@ TSharedPtr<FJsonValue> FDialogHandlers::RespondToDialog(const TSharedPtr<FJsonOb
 		// itself, which ends the modal loop and releases the game thread. A
 		// synthetic Escape keypress alone does not reach a modal window that
 		// never took keyboard focus, so send both.
-		FString Action = OptionalString(Params, TEXT("action"));
+		FString Action = OptionalString(Params, TEXT("dialogAction"), OptionalString(Params, TEXT("action")));
 		if (Action == TEXT("escape") || Action == TEXT("close"))
 		{
 			FSlateApplication::Get().ProcessKeyDownEvent(FKeyEvent(EKeys::Escape, FModifierKeysState(), 0, false, 0, 0));

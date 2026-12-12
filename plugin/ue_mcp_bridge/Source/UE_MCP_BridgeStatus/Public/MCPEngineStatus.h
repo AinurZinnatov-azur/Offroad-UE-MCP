@@ -77,6 +77,8 @@ public:
 	 */
 	using FModalProvider = TFunction<bool(FString& OutTitle, FString& OutMessage, TArray<FString>& OutButtons)>;
 	void SetModalProvider(FModalProvider Provider);
+	void SetNativeDialog(bool bActive, const FString& Title = FString(), const FString& Message = FString());
+	bool IsWaitingForOperator() const;
 
 	/** Remaining shader jobs and asset compiles. Supplied by the bridge module. */
 	using FCompileProvider = TFunction<void(int32& OutShaderJobs, int32& OutAssetCompiles)>;
@@ -109,6 +111,9 @@ private:
 	float SlowTaskFraction = 0.0f;
 	TArray<FSlowTaskEntry> SlowTaskStack;
 
+	bool bNativeDialog = false;
+	FString NativeTitle;
+	FString NativeMessage;
 	bool bModalActive = false;
 	FString ModalTitle;
 	FString ModalMessage;
