@@ -356,6 +356,8 @@ bool FPIEHoldRegistryAddTickExpireTest::RunTest(const FString& Parameters)
 	Holds.AddInputHold(0, INDEX_NONE, Fixture.Action, FInputActionValue(0.5f), 30.0);
 	TestTrue(TEXT("re-adding the same hold replaces it"), Holds.HeldCount() == 1);
 
+	Holds.AddInputHold(0, 1, Fixture.Action, FInputActionValue(true), 60.0);
+	TestEqual(TEXT("release all only in instance 1"), Holds.DropHoldsFor(nullptr, 1).Num(), 1);
 	const TArray<UEMCPPieInput::FHeldInput> Dropped = Holds.DropAllHolds();
 	TestTrue(TEXT("release returns the dropped hold"), Dropped.Num() == 1);
 	TestFalse(TEXT("ticker released after an explicit release"), Holds.IsTickerRunning());

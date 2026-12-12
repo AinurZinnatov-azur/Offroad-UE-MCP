@@ -184,6 +184,10 @@ bool FAnimationReadTest::RunTest(const FString& Parameters)
 	{
 		TSharedPtr<FJsonObject> Request = MakeAssetRequest(AnimPath);
 		Request->SetStringField(TEXT("boneName"), RootBoneName);
+		Request->SetNumberField(TEXT("pageSize"), 3);
+		const auto Page = RunAnimationHandler(Registry, TEXT("get_bone_track_keys"), Request);
+		double Next = 0;
+		TestTrue(TEXT("bone page has a resume frame"), Page && Page->TryGetNumberField(TEXT("nextFrame"), Next) && Next == 3);
 		Request->SetNumberField(TEXT("startFrame"), 0);
 		Request->SetNumberField(TEXT("endFrame"), 1);
 		const TSharedPtr<FJsonObject> TrackKeys = RunAnimationHandler(
