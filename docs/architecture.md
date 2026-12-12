@@ -14,7 +14,7 @@ flowchart LR
 
 **Entry point:** `src/index.ts`
 
-The server creates an `McpServer` instance (from `@modelcontextprotocol/sdk`), registers <!-- count:tools -->13<!-- /count --> category tools plus a `flow` tool, and communicates with the AI client over stdio.
+The server creates an `McpServer` instance (from `@modelcontextprotocol/sdk`), registers <!-- count:tools -->14<!-- /count --> category tools plus a `flow` tool, and communicates with the AI client over stdio.
 
 ### Key Modules
 
@@ -134,7 +134,7 @@ The plugin runs a raw WebSocket server on a dedicated thread, dispatches incomin
 
 ### Handler Categories
 
-28 C++ handler groups are registered in `BridgeServer.cpp`. Together they expose <!-- count:actions -->580+<!-- /count --> method names (some of which are aliases mapped onto a smaller number of canonical handlers):
+The bridge registers 20 C++ handler groups in `BridgeServer.cpp`. The public catalog also includes local actions.
 
 | Handler group | Coverage |
 |---------|----------|
@@ -144,28 +144,20 @@ The plugin runs a raw WebSocket server on a dedicated thread, dispatches incomin
 | LevelHandlers | Actors, components, volumes, lights, world settings, splines |
 | ReflectionHandlers | Class/struct/enum reflection, gameplay tags |
 | MaterialHandlers | Materials, instances, expression graph authoring, declarative builder, render preview |
-| AnimationHandlers | Anim BPs, montages, blendspaces, skeletons, IK Rig, ControlRig, virtual bones, live-actor bone reads + leader-pose rebind + preview-animation toggle |
-| AudioHandlers | Playback, ambient sounds, SoundCues, MetaSounds |
+| AnimationHandlers | Sequences, bone tracks, curves, notifies, skeletons and Control Rig |
 | WidgetHandlers | UMG widget trees, editor utility widgets and blueprints |
 | FoliageHandlers | Foliage types, instance queries |
-| LandscapeHandlers | Landscape proxies, layer-info assets, materials |
 | NetworkingHandlers | Replication, dormancy, relevancy, net priority |
 | NiagaraHandlers | VFX systems, emitters, renderers, data interfaces, GPU HLSL inspection |
-| PCGHandlers | Procedural generation graphs, mesh spawner authoring |
-| GasHandlers | Gameplay Ability System (attributes, abilities, effects, cues) |
 | GameplayHandlers | Physics, collision, navigation, AI (BTs, EQS, perception), input, game framework |
 | PhysicsHandlers | Collision profiles, simulation toggles, body properties |
 | SequencerHandlers | Level sequences and tracks |
 | SplineHandlers | Spline actor authoring |
 | DialogHandlers | Modal dialog auto-response policies |
 | StateTreeHandlers | StateTree asset authoring (states, transitions, tasks, root parameters) |
-| ChooserHandlers | Chooser table authoring |
-| EpicHandlers | Epic 5.8 native toolset surfacing |
-| FabHandlers | Fab owned-library import |
 | LockHandlers | Per-asset exclusive locks for concurrent agents (acquire/release/list, TTL-leased) |
 | DiffHandlers | Semantic Blueprint and asset diffing |
 | ProjectHandlers | Project info, world subsystem queries |
-| DemoHandlers | Neon Shrine demo builder |
 
 ### Plugin Modules
 

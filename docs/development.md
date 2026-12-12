@@ -91,7 +91,7 @@ src/
 ├── instructions.ts       # AI-facing server instructions
 ├── build-cli.ts / context-cli.ts / doctor.ts  # CLI subcommands
 ├── flow/                 # Flow engine (registry, loader, task factory, HTTP)
-└── tools/                # <!-- count:tools -->13<!-- /count --> tool category implementations
+└── tools/                # <!-- count:tools -->14<!-- /count --> tool category implementations
     ├── project.ts
     ├── asset.ts
     ├── blueprint.ts

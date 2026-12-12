@@ -2,26 +2,13 @@
 // Compare params listed in docs/tool-reference.md vs the schema description in src/tools/*.ts.
 // For each action: parse "Params: foo, bar?, baz (...)" out of both sides, intersect, and report drift.
 import fs from "node:fs";
+import { tsImport } from "tsx/esm/api";
 import path from "node:path";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
-const DOC = fs.readFileSync(path.join(ROOT, "docs/tool-reference.md"), "utf8");
+const DOC = fs.readFileSync(path.join(ROOT, "docs/tool-reference.md"), "utf8").replace(/\r\n/g, "\n");
 
-function extractActionDescriptions(file) {
-  const src = fs.readFileSync(file, "utf8");
-  const out = {};
-  // Match: <action>: bp("DESCRIPTION", ...) - description can span lines
-  const re = /^    ([a-z_][a-z0-9_]*)\s*:\s*bp\(\s*"((?:[^"\\]|\\.)*)"/gm;
-  for (const m of src.matchAll(re)) {
-    out[m[1]] = m[2].replace(/\\"/g, '"').replace(/\\n/g, ' ');
-  }
-  // Also: <action>: { description: "..." }
-  const re2 = /^    ([a-z_][a-z0-9_]*)\s*:\s*\{\s*description:\s*"((?:[^"\\]|\\.)*)"/gm;
-  for (const m of src.matchAll(re2)) {
-    out[m[1]] = m[2].replace(/\\"/g, '"').replace(/\\n/g, ' ');
-  }
-  return out;
-}
+const { ALL_TOOLS } = await tsImport("../src/tools.ts", import.meta.url);
 
 function extractDocRow(section, action) {
   const start = DOC.indexOf(`\n## ${section}\n`);
@@ -68,12 +55,10 @@ function paramTokens(text) {
   return [...new Set(names)];
 }
 
-const cats = ["project","asset","blueprint","level","material","niagara","foliage","widget","gameplay","statetree","networking","editor","reflection"];
-
 let issues = 0;
-for (const c of cats) {
-  const descs = extractActionDescriptions(path.join(ROOT, "src/tools", c + ".ts"));
-  for (const [action, srcDesc] of Object.entries(descs)) {
+for (const { name: c, actions } of ALL_TOOLS) {
+  for (const [action, spec] of Object.entries(actions)) {
+    const srcDesc = spec.description ?? "";
     const docDesc = extractDocRow(c, action);
     if (docDesc === null) continue; // missing rows already audited separately
     const srcParams = paramTokens(srcDesc);
@@ -92,3 +77,4 @@ for (const c of cats) {
   }
 }
 console.log(`Total potential param drifts: ${issues}`);
+if (issues) process.exitCode = 1;

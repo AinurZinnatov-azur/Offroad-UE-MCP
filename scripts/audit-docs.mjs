@@ -1,22 +1,12 @@
 #!/usr/bin/env node
 import fs from "node:fs";
+import { tsImport } from "tsx/esm/api";
 import path from "node:path";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
-const DOC = fs.readFileSync(path.join(ROOT, "docs/tool-reference.md"), "utf8");
+const DOC = fs.readFileSync(path.join(ROOT, "docs/tool-reference.md"), "utf8").replace(/\r\n/g, "\n");
 
-function extractActions(file) {
-  const src = fs.readFileSync(file, "utf8");
-  const m = src.match(/categoryTool\(\s*["'][^"']+["'],\s*["'][^"']*["'],\s*\{([\s\S]*?)\n\s{2}\},\s*(undefined|["'])/);
-  if (!m) return [];
-  const block = m[1];
-  const keys = [];
-  for (const line of block.split("\n")) {
-    const km = line.match(/^    ([a-z_][a-z0-9_]*)\s*:/);
-    if (km) keys.push(km[1]);
-  }
-  return keys;
-}
+const { ALL_TOOLS } = await tsImport("../src/tools.ts", import.meta.url);
 
 function docActions(section) {
   const start = DOC.indexOf(`\n## ${section}\n`);
@@ -32,12 +22,10 @@ function docActions(section) {
   return rows;
 }
 
-const cats = ["project","asset","blueprint","level","material","niagara","foliage","widget","gameplay","statetree","networking","editor","reflection"];
-
 let totalMissing = 0;
 let totalExtra = 0;
-for (const c of cats) {
-  const src = extractActions(path.join(ROOT, "src/tools", c + ".ts"));
+for (const { name: c, actions } of ALL_TOOLS) {
+  const src = Object.keys(actions);
   const doc = docActions(c);
   const missing = src.filter(a => !doc.includes(a));
   const extra = doc.filter(a => !src.includes(a));
@@ -50,3 +38,4 @@ for (const c of cats) {
   }
 }
 console.log(`\nTotal: ${totalMissing} missing, ${totalExtra} extra`);
+if (totalMissing || totalExtra) process.exitCode = 1;

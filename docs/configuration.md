@@ -164,13 +164,15 @@ Everything the server injects at session start - the `initialize` instructions p
 
 | Strategy | Seed (test project) | What's advertised | Cost to use |
 |----------|--------------------|-------------------|-------------|
-| **`full`** (default) | ~45k tokens | all 13 category tools, every action + parameter inline | zero discovery calls |
-| **`lean`** | ~23k tokens | the same 13 tools with their validated `action` enums, but descriptions collapsed to a summary; a `catalog` tool (`search` / `describe` / `list_categories`) and a per-category `describe` action serve the details on demand | ~1 round-trip to learn a category |
-| **`micro`** | ~1k tokens | a single `tools` gateway - `list_categories`, `describe`, and `call` - fronting every category; nothing else | discovery for everything |
+| **`full`** (default) | ~45k tokens | all 14 category tools, every action + parameter inline | zero discovery calls |
+| **`lean`** | ~23k tokens | the same 14 tools with their validated `action` enums, but descriptions collapsed to a summary; a `catalog` tool (`search` / `describe` / `list_categories`) and a per-category `describe` action serve the details on demand | ~1 round-trip to learn a category |
+| **`micro`** | ~1k tokens | a single `tools` gateway - `list_categories`, `describe`, and `call` - fronting every category, plus the flow tool | discovery for everything |
 
 - **full** is best when the agent should see the entire surface up front and you are not token-constrained.
 - **lean** keeps action names visible (so the model can often call directly, and unknown actions are still rejected up front) while dropping the prose. A solid middle ground.
 - **micro** mirrors the native MCP toolset gateway (`list_toolsets` / `describe_toolset` / `call_tool`): the agent calls `tools(action="list_categories")`, then `tools(action="describe", category="blueprint")`, then `tools(action="call", category="blueprint", method="create", args={ ... })`. Smallest possible seed, most discovery traffic.
+
+In lean mode use describeOffset to continue at nextOffset and describeMethod to inspect one action. In micro mode use offset and method respectively. For bone tracks use startFrame=nextFrame.
 
 Set the strategy with the standalone command (writes `ue-mcp.yml` for you):
 
