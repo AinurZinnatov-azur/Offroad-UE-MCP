@@ -1,6 +1,6 @@
 {
 	"FileVersion": 3,
-	"EngineAssociation": "5.8",
+	"EngineAssociation": "5.5",
 	"Category": "",
 	"Description": "",
 	"Modules": [
@@ -13,13 +13,10 @@
 			]
 		}
 	],
+	"AdditionalPluginDirectories": ["../../plugin"],
 	"Plugins": [
 		{
 			"Name": "PythonScriptPlugin",
-			"Enabled": true
-		},
-		{
-			"Name": "GameplayAbilities",
 			"Enabled": true
 		},
 		{
@@ -27,43 +24,11 @@
 			"Enabled": true
 		},
 		{
-			"Name": "PCG",
-			"Enabled": true
-		},
-		{
-			"Name": "Metasound",
-			"Enabled": true
-		},
-		{
-			"Name": "EnvironmentQueryEditor",
-			"Enabled": true
-		},
-		{
 			"Name": "StateTree",
 			"Enabled": true
 		},
 		{
-			"Name": "SmartObjects",
-			"Enabled": true
-		},
-		{
 			"Name": "UE_MCP_Bridge",
-			"Enabled": true
-		},
-		{
-			"Name": "ToolsetRegistry",
-			"Enabled": true
-		},
-		{
-			"Name": "ModelContextProtocol",
-			"Enabled": true
-		},
-		{
-			"Name": "AllToolsets",
-			"Enabled": true
-		},
-		{
-			"Name": "AnimationLocomotionLibrary",
 			"Enabled": true
 		}
 	]
