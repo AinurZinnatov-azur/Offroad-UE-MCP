@@ -1,3 +1,4 @@
+import { syncedDelivery } from "../../src/plugin-path.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -65,7 +66,9 @@ describe("UE-MCP test engine build guard", () => {
     const plan = createTestBuildPlan({ UE_MCP_TEST_ENGINE_ROOT: engineRoot });
 
     expect(plan.projectFile).toBe(getProjectPaths().projectFile);
-    expect(() => assertTestProject(plan.projectFile)).not.toThrow();
+    const check = () => assertTestProject(plan.projectFile);
+    if (syncedDelivery) expect(check).toThrow("Test project not found");
+    else expect(check).not.toThrow();
   });
 
   it("refuses to build any project other than the bundled test project", () => {

@@ -14,17 +14,12 @@
  */
 import { describe, it, expect } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { packagedPluginRoot } from "../../src/plugin-path.js";
 import { ALL_TOOLS, enumerateBridgeActions } from "../../src/tools.js";
 
-const here = dirname(fileURLToPath(import.meta.url));
 const handlersDir = join(
-  here,
-  "..",
-  "..",
-  "plugin",
-  "ue_mcp_bridge",
+  packagedPluginRoot,
   "Source",
   "UE_MCP_Bridge",
   "Private",

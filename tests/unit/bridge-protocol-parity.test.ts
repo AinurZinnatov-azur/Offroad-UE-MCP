@@ -1,7 +1,7 @@
+import { packagedPluginRoot } from "../../src/plugin-path.js";
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { CLIENT_PROTOCOL_VERSION } from "../../src/bridge.js";
 
 /**
@@ -14,13 +14,8 @@ import { CLIENT_PROTOCOL_VERSION } from "../../src/bridge.js";
  * The two files cannot import from each other, so this test is the joint.
  */
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(HERE, "..", "..");
-
 const REGISTRATION_HEADER = path.join(
-  REPO_ROOT,
-  "plugin",
-  "ue_mcp_bridge",
+  packagedPluginRoot,
   "Source",
   "UE_MCP_Bridge",
   "Public",

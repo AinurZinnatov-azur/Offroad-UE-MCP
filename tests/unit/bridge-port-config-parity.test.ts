@@ -1,3 +1,4 @@
+import { packagedPluginRoot } from "../../src/plugin-path.js";
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
@@ -21,9 +22,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "..", "..");
 
 const BRIDGE_SERVER_CPP = path.join(
-  REPO_ROOT,
-  "plugin",
-  "ue_mcp_bridge",
+  packagedPluginRoot,
   "Source",
   "UE_MCP_Bridge",
   "Private",

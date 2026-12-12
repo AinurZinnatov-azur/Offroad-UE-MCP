@@ -1,3 +1,4 @@
+import { syncedDelivery } from "../../src/plugin-path.js";
 import { describe, it, expect } from "vitest";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -83,7 +84,7 @@ describe("the tracked tree", () => {
 
   it("scans the files this repo authors", () => {
     const files = trackedFiles(REPO_ROOT);
-    expect(files).toContain("CLAUDE.md");
+    expect(files).toContain(syncedDelivery ? ".ue-mcp-source" : "CLAUDE.md");
     expect(files).toContain("src/index.ts");
     // Azur fork: the trim removed files, so this floor is lower than
     // upstream's. It is a sanity check that the walk found the tree at all.

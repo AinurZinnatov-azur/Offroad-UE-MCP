@@ -1,3 +1,4 @@
+import { packagedPluginRoot, syncedDelivery } from "../../src/plugin-path.js";
 /**
  * attach() on server startup, engine-free (#817).
  *
@@ -71,6 +72,12 @@ describe("attach", () => {
     expect(fs.readFileSync(uproject, "utf-8")).not.toContain("UE_MCP_Bridge");
     // Still reports what it found, which is what the startup warning reads.
     expect(result.packagedVersion).toBeTruthy();
+    if (syncedDelivery) {
+      const root = path.resolve(packagedPluginRoot, "../../Azur/ue-mcp");
+      expect(fs.readFileSync(path.join(root, "THIRD_PARTY_NOTICES.md"), "utf8")).toContain("## Monolith");
+      expect(fs.readFileSync(path.join(packagedPluginRoot, ".ue-mcp-source"), "utf8"))
+        .toEqual(fs.readFileSync(path.join(root, ".ue-mcp-source"), "utf8"));
+    }
     expect(result.installedVersion).toBeNull();
   });
 
