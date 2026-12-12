@@ -2960,6 +2960,10 @@ TSharedPtr<FJsonValue> FAssetHandlers::CopyLod(const TSharedPtr<FJsonObject>& Pa
 	if (auto Err = RequireString(Params, TEXT("targetPath"), TargetPath)) return Err;
 	REQUIRE_ASSET(UStaticMesh, Source, SourcePath);
 	REQUIRE_ASSET(UStaticMesh, Target, TargetPath);
+	if (Source == Target)
+	{
+		return MCPError(TEXT("copy_lod requires two distinct meshes"));
+	}
 
 	const int32 LodIndex = OptionalInt(Params, TEXT("lod"), 0);
 	if (!Source->IsSourceModelValid(LodIndex) || !Source->IsMeshDescriptionValid(LodIndex))

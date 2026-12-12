@@ -402,6 +402,9 @@ bool FMeshLodCopyTest::RunTest(const FString& Parameters)
 		Self->SetNumberField(TEXT("targetLod"), 1);
 		const auto Rejected = MaterialTestActions::RunAction(this, Registry, TEXT("copy_lod"), Self);
 		TestTrue(TEXT("copy within one mesh is rejected"), Rejected && !MaterialTestActions::SuccessFlag(Rejected));
+		Self->SetNumberField(TEXT("targetLod"), 0);
+		const auto SameSlot = MaterialTestActions::RunAction(this, Registry, TEXT("copy_lod"), Self);
+		TestTrue(TEXT("same slot is rejected"), SameSlot && !MaterialTestActions::SuccessFlag(SameSlot));
 
 		const TSharedPtr<FJsonObject> Readback = MaterialTestActions::RunAction(
 			this, Registry, TEXT("get_mesh_lods"), MeshLodTest::MakePathRequest(Target->GetPathName()));

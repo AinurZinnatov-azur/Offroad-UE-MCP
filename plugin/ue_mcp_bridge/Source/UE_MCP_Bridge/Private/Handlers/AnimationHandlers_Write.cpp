@@ -532,9 +532,10 @@ TSharedPtr<FJsonValue> FAnimationHandlers::HandleSetBoneTrackKeys(const TSharedP
 
 	// AddBoneCurve is not idempotent in the 5.5 controller - it warns on an
 	// existing track - so it only runs for a bone without a track yet.
-	if (!DataModel->IsValidBoneTrackName(FName(*BoneName)))
+	if (!DataModel->IsValidBoneTrackName(FName(*BoneName)) && !Controller.AddBoneCurve(FName(*BoneName)))
 	{
-		Controller.AddBoneCurve(FName(*BoneName));
+		Controller.CloseBracket();
+		return MCPError(FString::Printf(TEXT("Failed to add bone track '%s'"), *BoneName));
 	}
 
 	const bool bSuccess = Controller.SetBoneTrackKeys(FName(*BoneName), Positions, Rotations, Scales);
@@ -600,6 +601,19 @@ TSharedPtr<FJsonValue> FAnimationHandlers::HandleCopyBonePoseBetweenSequences(co
 		return MCPError(FString::Printf(TEXT("Dest AnimSequence not found: %s"), *DestPath));
 	}
 
+	if (SourceSeq == DestSeq)
+	{
+		return MCPError(TEXT("Source and destination sequences must be different"));
+	}
+	for (int32 Index = 0; Index < BoneNamesArr->Num(); ++Index)
+	{
+		const auto& Value = (*BoneNamesArr)[Index];
+		if (!Value || Value->Type != EJson::String)
+		{
+			return MCPError(FString::Printf(TEXT("boneNames[%d] is not a string"), Index));
+		}
+	}
+
 	// Clamp SourceTime to the source sequence's playable range. Out-of-range
 	// values (negative, or beyond GetPlayLength()) produce undefined sampling
 	// in UAnimSequence::GetBoneTransform - clamp-and-report keeps callers
@@ -630,7 +644,7 @@ TSharedPtr<FJsonValue> FAnimationHandlers::HandleCopyBonePoseBetweenSequences(co
 	DestSeq->Modify();
 
 	IAnimationDataController& Controller = DestSeq->GetController();
-	Controller.OpenBracket(FText::FromString(TEXT("Copy Bone Pose Between Sequences")), /*bShouldTransact*/ false);
+	Controller.OpenBracket(FText::FromString(TEXT("Copy Bone Pose Between Sequences")));
 
 	TArray<FString> CopiedBones;
 	TArray<TSharedPtr<FJsonValue>> SkippedJson;
@@ -641,14 +655,6 @@ TSharedPtr<FJsonValue> FAnimationHandlers::HandleCopyBonePoseBetweenSequences(co
 	for (int32 Idx = 0; Idx < BoneNamesArr->Num(); ++Idx)
 	{
 		const TSharedPtr<FJsonValue>& Val = (*BoneNamesArr)[Idx];
-		// Element-type guard: FJsonValue::AsString() silently returns "" for
-		// non-string values (numbers, objects, null, bools), which would
-		// otherwise be skipped without surfacing the bad input to the caller.
-		if (!Val.IsValid() || Val->Type != EJson::String)
-		{
-			Controller.CloseBracket(/*bShouldTransact*/ false);
-			return MCPError(FString::Printf(TEXT("boneNames[%d] is not a string"), Idx));
-		}
 		const FString BoneNameStr = Val->AsString();
 		const FName BoneName(*BoneNameStr);
 
@@ -672,37 +678,39 @@ TSharedPtr<FJsonValue> FAnimationHandlers::HandleCopyBonePoseBetweenSequences(co
 		FTransform BoneXform = FTransform::Identity;
 		SourceSeq->GetBoneTransform(BoneXform, FSkeletonPoseBoneIndex(SourceBoneIdx), ClampedSourceTime, /*bUseRawData=*/true);
 
-		// Build the per-frame arrays for the dest. A static pose shares the
-		// same value on every frame; otherwise only frame 0 is set.
-		TArray<FVector> Positions;
+		// SetBoneTrackKeys replaces every channel, including constant channels.
+		// Preserve the evaluated pose at all untouched frames.
+		const bool bExisting = DestDataModel->IsValidBoneTrackName(BoneName);
+		TArray<FTransform> Previous;
+		if (!bApplyToAllFrames && bExisting)
+		{
+			DestDataModel->GetBoneTrackTransforms(BoneName, Previous);
+			if (Previous.Num() != DestNumKeys && Previous.Num() != 1)
+			{
+				Controller.CloseBracket();
+				return MCPError(FString::Printf(TEXT("Cannot preserve incomplete track '%s'"), *BoneNameStr));
+			}
+		}
+		TArray<FVector> Positions, Scales;
 		TArray<FQuat> Rotations;
-		TArray<FVector> Scales;
-		Positions.SetNum(KeysToWrite);
-		Rotations.SetNum(KeysToWrite);
-		Scales.SetNum(KeysToWrite);
-		const FVector P = BoneXform.GetLocation();
-		const FQuat R = BoneXform.GetRotation();
-		const FVector S = BoneXform.GetScale3D();
-		for (int32 i = 0; i < KeysToWrite; ++i)
+		for (int32 Frame = 0; Frame < DestNumKeys; ++Frame)
 		{
-			Positions[i] = P;
-			Rotations[i] = R;
-			Scales[i] = S;
+			const FTransform& Pose = Frame < KeysToWrite ? BoneXform :
+				(Previous.IsEmpty() ? FTransform::Identity : Previous[Previous.Num() == 1 ? 0 : Frame]);
+			Positions.Add(Pose.GetLocation());
+			Rotations.Add(Pose.GetRotation());
+			Scales.Add(Pose.GetScale3D());
 		}
-
-		// AddBoneCurve is not idempotent in the 5.5 controller (it warns on
-		// an existing track), so it only runs when the dest has no track for
-		// the bone yet; the key write then replaces whatever was there.
-		if (!DestDataModel->IsValidBoneTrackName(BoneName))
+		if ((!bExisting && !Controller.AddBoneCurve(BoneName)) ||
+			!Controller.SetBoneTrackKeys(BoneName, Positions, Rotations, Scales))
 		{
-			Controller.AddBoneCurve(BoneName, /*bShouldTransact*/ false);
+			Controller.CloseBracket();
+			return MCPError(FString::Printf(TEXT("Failed to write bone '%s'. Undo to revert this operation."), *BoneNameStr));
 		}
-		Controller.SetBoneTrackKeys(BoneName, Positions, Rotations, Scales, /*bShouldTransact*/ false);
-
 		CopiedBones.Add(BoneNameStr);
 	}
 
-	Controller.CloseBracket(/*bShouldTransact*/ false);
+	Controller.CloseBracket();
 	DestSeq->MarkPackageDirty();
 
 	auto Root = MCPSuccess();
@@ -736,13 +744,14 @@ TSharedPtr<FJsonValue> FAnimationHandlers::HandleCopyBonePoseBetweenSequences(co
 		ReadRequest->SetNumberField(TEXT("startFrame"), 0);
 		ReadRequest->SetNumberField(TEXT("endFrame"), KeysToWrite - 1);
 		const TSharedPtr<FJsonValue> TrackState = HandleGetBoneTrackKeys(ReadRequest);
-		if (TrackState.IsValid() && TrackState->Type == EJson::Object)
+		bool bSuccess = false;
+		if (!TrackState || TrackState->Type != EJson::Object ||
+			!TrackState->AsObject()->TryGetBoolField(TEXT("success"), bSuccess) || !bSuccess)
 		{
-			TSharedPtr<FJsonObject> TrackObj = TrackState->AsObject();
-			// A fresh object per call, so dropping the envelope flag here is safe.
-			TrackObj->Values.Remove(TEXT("success"));
-			BoneTracks.Add(MakeShared<FJsonValueObject>(TrackObj));
+			return MCPError(FString::Printf(TEXT("Readback failed after writing '%s'"), *BoneNameStr));
 		}
+		TrackState->AsObject()->Values.Remove(TEXT("success"));
+		BoneTracks.Add(TrackState);
 	}
 	Root->SetArrayField(TEXT("boneTracks"), BoneTracks);
 
