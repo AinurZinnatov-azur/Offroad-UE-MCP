@@ -1,4 +1,4 @@
-import { syncedDelivery } from "../../src/plugin-path.js";
+import { packagedPluginRoot, syncedDelivery } from "../../src/plugin-path.js";
 import { describe, it, expect } from "vitest";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -79,7 +79,9 @@ describe("EXCLUDED_PATHS", () => {
 
 describe("the tracked tree", () => {
   it("carries no em dash outside the marked lines", () => {
-    expect(scanFiles(trackedFiles(REPO_ROOT), REPO_ROOT)).toEqual([]);
+    for (const dir of syncedDelivery ? [REPO_ROOT, packagedPluginRoot] : [REPO_ROOT]) {
+      expect(scanFiles(trackedFiles(dir), dir)).toEqual([]);
+    }
   });
 
   it("scans the files this repo authors", () => {
@@ -88,7 +90,9 @@ describe("the tracked tree", () => {
     expect(files).toContain("src/index.ts");
     // Azur fork: the trim removed files, so this floor is lower than
     // upstream's. It is a sanity check that the walk found the tree at all.
-    expect(files.length).toBeGreaterThan(350);
+    const external = syncedDelivery ? trackedFiles(packagedPluginRoot) : [];
+    if (syncedDelivery) expect(external).toContain("UE_MCP_Bridge.uplugin");
+    expect(files.length + external.length).toBeGreaterThan(350);
   });
 });
 
