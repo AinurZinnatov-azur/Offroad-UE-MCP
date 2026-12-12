@@ -15,6 +15,8 @@
  * The live tier asserts the same pair against a real editor
  * (tests/live/single-editor.test.ts, "hands a flow the whole context").
  */
+import { McpError, ErrorCode } from "../../src/errors.js";
+import { ALL_TOOLS } from "../../src/tools.js";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { FlowConfigSchema, type FlowConfig } from "../../src/flow/schema.js";
@@ -119,3 +121,27 @@ describe("flow run result", () => {
     expect(body.steps[0].data!.canElicit).toBe(false);
   });
 });
+
+
+for (const uncertain of [false, true]) {
+  it("stops a failed flow and does not repeat an uncertain write (timeout=" + uncertain + ")", async () => {
+    const calls: string[] = [];
+    const ctx = contextWithAccessors();
+    ctx.bridge = { ...bridge, call: async (method) => {
+      calls.push(method);
+      if (uncertain) throw new McpError(ErrorCode.BRIDGE_TIMEOUT, "unknown outcome", { outcome: "unknown" });
+      return { success: false, error: "failed", partial: 123 };
+    } };
+    const tool = createFlowTool(buildFlowRegistry(ALL_TOOLS), () => FlowConfigSchema.parse({
+      "ue-mcp": { version: 1 },
+      flows: { reject: { description: "Test", steps: {
+        "1": { task: "editor.pie_session_start", retries: uncertain ? 2 : 0 },
+        "2": { task: "editor.pie_release_input", options: { all: true } },
+      } } },
+    }));
+    const result = await tool.handler(ctx, { action: "run", flowName: "reject" });
+    expect(result).toMatchObject({ success: false, failedStep: "editor.pie_session_start" });
+    if (!uncertain) expect(result).toMatchObject({ steps: [{ data: { partial: 123 } }] });
+    expect(calls).toEqual(["pie_session_start"]);
+  });
+}

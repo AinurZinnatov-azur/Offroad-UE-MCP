@@ -65,7 +65,9 @@ function describePage(tool: ToolDef, offset: unknown, method: unknown, prefix = 
     const summary = spec.description?.replace(/\s+/g, " ").trim();
     const line = prefix + name + (summary ? ": " + summary : "");
     actions.push(line.length > 120 ? line.slice(0, 117) + "..." : line);
-    if (Buffer.byteLength(JSON.stringify(page, null, 2)) > 8100) {
+    // Account for string escaping in the MCP text block. Reserve 256 bytes
+    // for the gateway call hint, continuation and JSON-RPC envelope.
+    if (Buffer.byteLength(JSON.stringify(JSON.stringify(page, null, 2))) > 8192 - 256) {
       actions.pop();
       return { ...page, nextOffset: i };
     }
@@ -297,13 +299,10 @@ export function buildMicroGateway(tools: ToolDef[]): ToolDef {
           throw new McpError(ErrorCode.UNKNOWN_ACTION, `Unknown action "${method}" on ${category}.${hint} Use tools(action="describe", category="${category}").`);
         }
         const args = p.args && typeof p.args === "object" ? (p.args as Record<string, unknown>) : {};
-        // The gateway historically used nested args.action for Enhanced Input.
-        const input = category === "editor" && (method === "pie_inject_input_action" || method === "pie_release_input")
-          ? { ...args, inputAction: args.inputAction ?? args.action } : args;
         const result = spec.handler
           ? await spec.handler(ctx, args)
           : spec.bridge
-            ? await ctx.bridge.call(spec.bridge, spec.mapParams ? spec.mapParams(input) : input, spec.timeoutMs)
+            ? await ctx.bridge.call(spec.bridge, spec.mapParams ? spec.mapParams(args) : args, spec.timeoutMs)
             : null;
         if (!spec.handler && !spec.bridge) {
           throw new McpError(ErrorCode.NO_HANDLER, `Action ${category}.${method} has no handler.`);

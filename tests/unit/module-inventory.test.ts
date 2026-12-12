@@ -89,6 +89,7 @@ const SESSION_INDEPENDENT: Record<string, string> = {
   "tool-search.ts": "Searches the graph it is handed.",
   "lean-context.ts": "Pure transforms over a graph. The strategy is one answer per transport, since there is one transport.",
   "instructions.ts": "The initialize payload is sent once per process and cannot be renegotiated.",
+  "plugin-path.ts": "The package layout is shared across all attached editors.",
   "global-config.ts": "The user-global config layer, which applies to every project by definition.",
   "log.ts": "Process-wide stderr logging.",
   "yaml-dump.ts": "Pure YAML serialization of the value it is handed.",

@@ -1,3 +1,5 @@
+import { McpError } from "../errors.js";
+import type { IBridge } from "../bridge.js";
 import { z } from "zod";
 import { FlowRunner } from "@db-lyon/flowkit";
 import type {
@@ -144,6 +146,32 @@ async function runFlow(
   return { ...formatted, runId };
 }
 
+// Flowkit can construct a fresh task on each retry. Keep unresolved calls
+// on this run only, so neither a retry nor a later step can replay them.
+function bridgeForRun(bridge: IBridge): IBridge {
+  const unknown = new Map<string, McpError>();
+  return {
+    get isConnected() { return bridge.isConnected; },
+    get capabilities() { return bridge.capabilities; },
+    connect: (...args) => bridge.connect(...args),
+    getTarget: () => bridge.getTarget(),
+    retargetProject: (...args) => bridge.retargetProject(...args),
+    async call(method, params, timeoutMs) {
+      const key = () => JSON.stringify([method, params ?? {}]);
+      const unresolved = unknown.size ? unknown.get(key()) : undefined;
+      if (unresolved) throw unresolved;
+      try {
+        return await bridge.call(method, params, timeoutMs);
+      } catch (error) {
+        if (error instanceof McpError && error.details?.outcome === "unknown") {
+          unknown.set(key(), error);
+        }
+        throw error;
+      }
+    },
+  };
+}
+
 function makeRunner(
   registry: TaskRegistry,
   config: FlowConfig,
@@ -156,7 +184,7 @@ function makeRunner(
   // a step inside a flow saw a different server than the same action called
   // directly - and, with more than one editor, could not tell which one it
   // was running in.
-  const flowCtx: FlowContext = { ...ctx };
+  const flowCtx: FlowContext = { ...ctx, bridge: bridgeForRun(ctx.bridge) };
 
   // Opt-in git snapshot: capture Content/ + Config/ on start; reset on failure.
   // Handler-level rollbacks cover in-memory state (selection, PIE, unsaved

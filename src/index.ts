@@ -689,7 +689,11 @@ async function main() {
 
       const result = await flowTool.handler(sessionContext(ctx, session), params);
       const text = typeof result === "string" ? result : JSON.stringify(result, null, 2);
-      return { content: withUpgradeNotice([{ type: "text" as const, text }, ...attribution(session)]) };
+      const failed = result && typeof result === "object" && "success" in result && result.success === false;
+      return {
+        content: withUpgradeNotice([{ type: "text" as const, text }, ...attribution(session)]),
+        ...(failed ? { isError: true } : {}),
+      };
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       return { content: withUpgradeNotice([{ type: "text" as const, text: `Error: ${msg}` }]), isError: true };

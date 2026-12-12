@@ -1884,7 +1884,7 @@
             "type": "string"
           },
           "all": {
-            "description": "pie_release_input: release every held action in the session instead of the one named by action",
+            "description": "pie_release_input: release every held action in the session instead of the one named by inputAction",
             "type": "boolean"
           },
           "allowWindowCapture": {

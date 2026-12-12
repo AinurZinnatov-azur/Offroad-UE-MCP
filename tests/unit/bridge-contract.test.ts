@@ -47,7 +47,7 @@ it("bounds discovery pages without dropping methods or details", async () => {
     let offset = 0;
     do {
       const page = await describe({} as FlowContext, { category: tool.name, offset }) as { actions: string[], nextOffset?: number };
-      expect(Buffer.byteLength(JSON.stringify(page, null, 2))).toBeLessThanOrEqual(8192);
+      expect(Buffer.byteLength(JSON.stringify({ content: [{ type: "text", text: JSON.stringify(page, null, 2) }] }))).toBeLessThanOrEqual(8192);
       names.push(...page.actions.map(line => line.split(":")[0]));
       if (page.nextOffset == null) break;
       expect(page.nextOffset).toBeGreaterThan(offset);
@@ -57,4 +57,11 @@ it("bounds discovery pages without dropping methods or details", async () => {
   }
   const detail = await describe({} as FlowContext, { category: "editor", method: "pie_session_start" });
   expect(detail).toMatchObject({ description: ALL_TOOLS.find(t => t.name === "editor")!.actions.pie_session_start.description });
+});
+
+it("keeps a nested user success field separate from bridge status", async () => {
+  const registry = buildFlowRegistry(ALL_TOOLS);
+  const ctx = { bridge: { call: async () => ({ success: true, result: { success: false } }) } } as unknown as FlowContext;
+  const task = await registry.create("editor.pie_session_start", ctx, {});
+  expect(await task.run()).toMatchObject({ success: true, data: { result: { success: false } } });
 });
