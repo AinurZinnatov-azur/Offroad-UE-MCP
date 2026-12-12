@@ -31,6 +31,11 @@ function saved(ctx: ToolContext, folder: "CarCheck" | "MCPDiagnostics", stem:str
   return JSON.parse(fs.readFileSync(file,"utf8").replace(/^\uFEFF/,"")) as unknown;
 }
 function unknown(reason:string) { return {success:false, status:"not_checked", error:reason}; }
+// Generated meshes can hide multiple original parts. Object names are local to one process.
+function hasTransientMesh(t:Tree, ignore?:Set<string>) {
+  return t.components.some(c=>!ignore?.has(c.name) &&
+    (c.staticMesh?.startsWith("/Engine/Transient.") || c.skeletalMesh?.startsWith("/Engine/Transient.")));
+}
 function meshName(p:string) { return p.split("/").pop()!.split(".")[0]; }
 function material(p:string) {
   const leaf = p.split(".").pop()!;
@@ -100,6 +105,7 @@ async function vehicle(ctx:ToolContext,p:Args) {
   const intent = plan.parse(input);
   if (intent.car!==car || !intent.bodies.length) return unknown("No matching vehicle plan with body meshes");
   const t = await tree(ctx,p);
+  if (hasTransientMesh(t)) return unknown("Transient meshes do not identify their source parts. Inspect the unmerged vehicle in the garage.");
   if (!t.components.some(c=>intent.bodies.includes(meshName(c.staticMesh??c.skeletalMesh??""))))
     return unknown("Vehicle body does not match intent. Verify car, actorPath and PIE instance");
   const report = p.intent ? undefined : checkReport.optional().parse(saved(ctx,"CarCheck","car_check"));
@@ -134,6 +140,8 @@ export function comparePlayers(server:Tree, client:Tree, p:Args) {
       server.pieInstance===client.pieInstance || !server.netGuid || server.netGuid!==client.netGuid ||
       server.actorClass!==client.actorClass) return unknown("Require distinct server/client worlds and the same replicated actor class and NetGUID");
   const ignore = new Set(z.array(name).default([]).parse(p.ignoreComponents));
+  if (hasTransientMesh(server,ignore) || hasTransientMesh(client,ignore))
+    return unknown("Transient mesh names cannot be compared across worlds. Inspect unmerged actors or exclude known local components.");
   const left=slots(server,ignore), right=slots(client,ignore);
   if (!left.size || !right.size) return unknown("Missing comparable mesh data");
   const differences:Args[]=[];
@@ -165,9 +173,13 @@ async function garage(ctx:ToolContext,p:Args) {
   if ((raw as Args)?.error) return unknown(String((raw as Args).error));
   const result = runtime.parse(raw);
   if(result.pieInstance!==query.pieInstance) return unknown("PIE instance mismatch");
+  // IsInViewport is false on nested user widgets. Their Slate window still proves attachment.
   const rows=result.instances.flatMap(i=>i.nodes.filter(n=>n.name===query.childName).map(n=>({
     instance:i.path,owner:i.owningPlayer,inViewport:i.inViewport,directCalls:i.directCalls,...n,
-    status:!n.hasSlate || !i.inViewport || n.hasWindow===false?"not_checked":n.blockers.length?"blocked":n.centerHit===false?"center_missed":n.centerHit?"center_hit":"no_hierarchy_blocker",
+    status:!n.hasSlate || !(n.hasWindow ?? i.inViewport) ? "not_checked"
+      : n.blockers.length ? "blocked"
+      : n.centerHit===false ? "center_missed"
+      : n.centerHit ? "center_hit" : "no_hierarchy_blocker",
   })));
   if(!rows.length) return unknown("No matching child in the inspected widget instances");
   return {success:true, ...query,netMode:result.netMode, matches:rows.slice(0,32),

@@ -43,6 +43,30 @@ describe("PIE evidence",()=>{
     expect(comparePlayers(server,{...client,netGuid:"2"},{})).toMatchObject({status:"not_checked"});
     expect(comparePlayers(server,{...client,components:[{...body,materials:["Y.MID_MI_Blue_8"]}]},{})).toMatchObject({status:"equal"});
   });
+  it("uses the child's Slate window for nested widgets that are not viewport roots",async()=>{
+    for (const [hasWindow,centerHit,blocked,status] of [
+      [true,true,false,"center_hit"], [true,false,false,"center_missed"],
+      [true,false,true,"blocked"], [false,false,false,"not_checked"],
+      [undefined,undefined,false,"not_checked"],
+    ] as const) {
+      const call=vi.fn().mockResolvedValue({pieInstance:0,netMode:"standalone",truncated:false,
+        instances:[{path:"Overlay.WidgetTree.Garage",inViewport:false,nodesTruncated:false,
+          nodes:[{name:"Ride",properties:{},hierarchyPath:"Garage/Ride",hasSlate:true,hasWindow,centerHit,
+            visibilityBinding:"None",enabledBinding:"None",blockers:blocked?[{enabled:false}]:[]}]}]});
+      expect(await run("garage_button",{pieInstance:0,classFilter:"Garage",childName:"Ride"},call))
+        .toMatchObject({matches:[{inViewport:false,status}]});
+    }
+  });
+  it("does not compare transient mesh object names as asset identities",async()=>{
+    const generated={name:"VehicleBody",staticMesh:"/Engine/Transient.StaticMesh_0:StaticMesh_8",materials:["X"]};
+    const tree={...server,components:[body,generated],componentCount:2};
+    const intent={car:"X",bodies:["Body"],parts:[{mesh:"Door"}]};
+    expect(await run("vehicle_audit",{...server,car:"X",intent},vi.fn().mockResolvedValue(tree)))
+      .toMatchObject({status:"not_checked",error:expect.stringContaining("unmerged")});
+    const second={...client,components:[body,generated],componentCount:2};
+    expect(comparePlayers(tree,second,{})).toMatchObject({status:"not_checked"});
+    expect(comparePlayers(tree,second,{ignoreComponents:["VehicleBody"]})).toMatchObject({status:"equal"});
+  });
   it("distinguishes a blocker on one player and no Slate evidence on the other",async()=>{
     const call=vi.fn().mockImplementation(async(_,p)=>({pieInstance:p.pieInstance,netMode:"client",truncated:false,
       instances:[{path:"UI",inViewport:true,owningPlayer:p.pieInstance,nodesTruncated:false,
