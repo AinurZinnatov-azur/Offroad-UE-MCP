@@ -1377,7 +1377,7 @@ TSharedPtr<FJsonValue> FMaterialHandlers::AutoLayoutMaterial(const TSharedPtr<FJ
 
 // ---------------------------------------------------------------------------
 // replace_material_expression. Adapted from
-// Monolith's replace_expression (MIT): record, delete, create, reconnect by
+// Monolith's replace_expression (MIT): plan all connections before swapping by
 // pin name with an index fallback. Two forks differ from the reference: the
 // material output consumer goes through our ClearPropertyUseConstant path
 // (Monolith had its own wrapper), and caller properties land through
@@ -1488,21 +1488,11 @@ TSharedPtr<FJsonValue> FMaterialHandlers::ReplaceMaterialExpression(const TShare
 	{
 		FString PinName;
 		int32 OldOutputIndex;
-		FString OldOutputName;
 		UMaterialExpression* Consumer; // null for a material output slot
 		EMaterialProperty Property;    // MP_MAX when Consumer is set
-		bool bMaterialOutput;
 		int32 ConsumerInputIndex;      // INDEX_NONE for a material output slot
 	};
 	TArray<FRecordedConsumer> OldConsumers;
-	TMap<int32, FString> OldOutputNames;
-	{
-		const TArray<FExpressionOutput>& OldOutputs = OldExpression->Outputs;
-		for (int32 i = 0; i < OldOutputs.Num(); ++i)
-		{
-			OldOutputNames.Add(i, OldOutputs[i].OutputName.ToString());
-		}
-	}
 	for (UMaterialExpression* Expr : Material->GetExpressions())
 	{
 		if (!Expr || Expr == OldExpression)
@@ -1520,9 +1510,8 @@ TSharedPtr<FJsonValue> FMaterialHandlers::ReplaceMaterialExpression(const TShare
 			{
 				continue;
 			}
-			const FString* OutputName = OldOutputNames.Find(Input->OutputIndex);
 			OldConsumers.Add({Expr->GetInputName(i).ToString(), Input->OutputIndex,
-				OutputName ? *OutputName : FString(), Expr, MP_MAX, false, i});
+				Expr, MP_MAX, i});
 		}
 	}
 	for (const FMCPMaterialOutputEntry& Entry : GetMaterialOutputEntries())
@@ -1530,12 +1519,12 @@ TSharedPtr<FJsonValue> FMaterialHandlers::ReplaceMaterialExpression(const TShare
 		const FExpressionInput* Input = Material->GetExpressionInputForProperty(Entry.Property);
 		if (Input && Input->Expression == OldExpression)
 		{
-			const FString* OutputName = OldOutputNames.Find(Input->OutputIndex);
 			OldConsumers.Add({Entry.Name, Input->OutputIndex,
-				OutputName ? *OutputName : FString(), nullptr, Entry.Property, true, INDEX_NONE});
+				nullptr, Entry.Property, INDEX_NONE});
 		}
 	}
 
+	const bool bWasDirty = Material->GetPackage()->IsDirty();
 	FScopedTransaction Transaction(NSLOCTEXT("UEMCPBridge", "ReplaceMaterialExpression", "Material: replace expression"));
 	Material->Modify();
 	Material->PreEditChange(nullptr);
@@ -1566,179 +1555,87 @@ TSharedPtr<FJsonValue> FMaterialHandlers::ReplaceMaterialExpression(const TShare
 		}
 	}
 
-	// Swap: the engine helper breaks every link into the old expression and
-	// clears its material output slots, so failed reconnections below leave a
-	// pin unconnected instead of dangling.
-	UMaterialEditingLibrary::DeleteMaterialExpression(Material, OldExpression);
-	OldExpression = nullptr;
-
-	// New pin surfaces, for name matches with an index fallback.
-	TMap<FString, int32> NewInputNames;
-	int32 NewInputCount = 0;
-	for (int32 i = 0; ; ++i)
+	// Build a complete wiring plan while both nodes still exist. Nothing
+	// downstream is touched until every pin has a unique compatible target.
+	auto Reject = [&](const FString& Pin)
 	{
-		if (!NewExpression->GetInput(i))
-		{
-			break;
-		}
-		NewInputNames.Add(NewExpression->GetInputName(i).ToString(), i);
-		++NewInputCount;
-	}
-	TMap<FString, int32> NewOutputNames;
-	for (int32 i = 0; i < NewExpression->Outputs.Num(); ++i)
-	{
-		const FString OutputName = NewExpression->Outputs[i].OutputName.ToString();
-		if (!OutputName.IsEmpty())
-		{
-			NewOutputNames.Add(OutputName, i);
-		}
-	}
-
+		UMaterialEditingLibrary::DeleteMaterialExpression(Material, NewExpression);
+		Material->PostEditChange();
+		Transaction.Cancel();
+		if (!bWasDirty) Material->GetPackage()->SetDirtyFlag(false);
+		return MCPError(FString::Printf(TEXT("Cannot safely reconnect pin '%s'. Original expression retained."), *Pin));
+	};
 	TArray<TSharedPtr<FJsonValue>> Reconnected;
-	TArray<TSharedPtr<FJsonValue>> Failed;
-
-	// Inputs: what fed the old expression now feeds the new one.
+	TSet<FExpressionInput*> Used;
 	for (const FRecordedInput& Rec : OldInputs)
 	{
-		const FString SourceOutputName = MCPMaterialOutputPinName(Rec.Source, Rec.SourceOutputIndex);
-		bool bReconnected = false;
-		bool bNameMatch = false;
-		FString UsedPin;
-		FString FailReason;
-
-		if (int32* Matched = NewInputNames.Find(Rec.InputName))
+		int32 Match = INDEX_NONE;
+		for (int32 Index = 0; NewExpression->GetInput(Index); ++Index)
 		{
-			bReconnected = UMaterialEditingLibrary::ConnectMaterialExpressions(
-				Rec.Source, SourceOutputName, NewExpression, Rec.InputName);
-			if (bReconnected)
+			const FName Name = NewExpression->GetInputName(Index);
+			if (!Name.IsNone() && Name.ToString() == Rec.InputName)
 			{
-				bNameMatch = true;
-				UsedPin = Rec.InputName;
-			}
-			else
-			{
-				FailReason = FString::Printf(
-					TEXT("connecting '%s' to input '%s' failed"), *MCPMaterialExprDisplayName(Rec.Source), *Rec.InputName);
+				if (Match != INDEX_NONE) return Reject(Rec.InputName);
+				Match = Index;
 			}
 		}
-		else
+		const bool bNameMatch = Match != INDEX_NONE;
+		const int32 Pin = bNameMatch ? Match : Rec.InputIndex;
+		FExpressionInput* Input = NewExpression->GetInput(Pin);
+		if (!Input || Used.Contains(Input) || Rec.Source == OldExpression ||
+			!Rec.Source->Outputs.IsValidIndex(Rec.SourceOutputIndex))
 		{
-			FailReason = FString::Printf(
-				TEXT("new class '%s' has no input named '%s'"), *NewClass->GetName(), *Rec.InputName);
+			return Reject(Rec.InputName);
 		}
-
-		if (!bReconnected && Rec.InputIndex < NewInputCount)
-		{
-			const FString FallbackPin = NewExpression->GetInputName(Rec.InputIndex).ToString();
-			if (UMaterialEditingLibrary::ConnectMaterialExpressions(
-				Rec.Source, SourceOutputName, NewExpression, FallbackPin))
-			{
-				bReconnected = true;
-				UsedPin = FallbackPin;
-			}
-			else if (FailReason.IsEmpty())
-			{
-				FailReason = FString::Printf(
-					TEXT("connecting '%s' to input '%s' (index fallback) failed"),
-					*MCPMaterialExprDisplayName(Rec.Source), *FallbackPin);
-			}
-		}
-
-		if (bReconnected)
-		{
-			TSharedPtr<FJsonObject> Row = MakeShared<FJsonObject>();
-			Row->SetStringField(TEXT("type"), TEXT("input"));
-			Row->SetStringField(TEXT("pin"), UsedPin);
-			Row->SetStringField(TEXT("source"), MCPMaterialExprDisplayName(Rec.Source));
-			Row->SetBoolField(TEXT("nameMatch"), bNameMatch);
-			Reconnected.Add(MakeShared<FJsonValueObject>(Row));
-		}
-		else
-		{
-			if (FailReason.IsEmpty())
-			{
-				FailReason = FString::Printf(
-					TEXT("new class '%s' has no input at index %d"), *NewClass->GetName(), Rec.InputIndex);
-			}
-			TSharedPtr<FJsonObject> Row = MakeShared<FJsonObject>();
-			Row->SetStringField(TEXT("pin"), Rec.InputName);
-			Row->SetStringField(TEXT("reason"), FailReason);
-			Failed.Add(MakeShared<FJsonValueObject>(Row));
-		}
+		Used.Add(Input);
+		Input->Connect(Rec.SourceOutputIndex, Rec.Source);
+		auto Row = MakeShared<FJsonObject>();
+		Row->SetStringField(TEXT("type"), TEXT("input"));
+		Row->SetStringField(TEXT("pin"), NewExpression->GetInputName(Pin).ToString());
+		Row->SetStringField(TEXT("source"), MCPMaterialExprDisplayName(Rec.Source));
+		Row->SetBoolField(TEXT("nameMatch"), bNameMatch);
+		Reconnected.Add(MakeShared<FJsonValueObject>(Row));
 	}
 
-	// Outputs: the consumers of the old expression now read from the new one.
+	TArray<TPair<FExpressionInput*, int32>> Plan;
 	for (const FRecordedConsumer& Rec : OldConsumers)
 	{
-		// Same output pin first (by name, then by index); an unnamed pin or an
-		// out-of-range index falls back to the first output.
-		int32 NewOutputIndex = -1;
-		bool bNameMatch = false;
-		if (!Rec.OldOutputName.IsEmpty())
+		FExpressionInput* Target = Rec.Consumer ? Rec.Consumer->GetInput(Rec.ConsumerInputIndex)
+			: Material->GetExpressionInputForProperty(Rec.Property);
+		if (!Target || !OldExpression->Outputs.IsValidIndex(Rec.OldOutputIndex)) return Reject(Rec.PinName);
+		const FExpressionOutput& Old = OldExpression->Outputs[Rec.OldOutputIndex];
+		int32 Match = INDEX_NONE;
+		for (int32 Index = 0; Index < NewExpression->Outputs.Num(); ++Index)
 		{
-			if (int32* Matched = NewOutputNames.Find(Rec.OldOutputName))
+			const FExpressionOutput& Candidate = NewExpression->Outputs[Index];
+			if (Old.Mask != Candidate.Mask || Old.MaskR != Candidate.MaskR ||
+				Old.MaskG != Candidate.MaskG || Old.MaskB != Candidate.MaskB || Old.MaskA != Candidate.MaskA)
 			{
-				NewOutputIndex = *Matched;
-				bNameMatch = true;
+				continue;
 			}
+			if (!Old.OutputName.IsNone() ? Old.OutputName != Candidate.OutputName :
+				(!Old.Mask && Index != Rec.OldOutputIndex)) continue;
+			if (Match != INDEX_NONE) return Reject(Rec.PinName);
+			Match = Index;
 		}
-		if (NewOutputIndex < 0 && NewExpression->Outputs.IsValidIndex(Rec.OldOutputIndex))
-		{
-			NewOutputIndex = Rec.OldOutputIndex;
-		}
-		if (NewOutputIndex < 0)
-		{
-			NewOutputIndex = 0;
-		}
-		const FString NewOutputName = MCPMaterialOutputPinName(NewExpression, NewOutputIndex);
-
-		bool bReconnected = false;
-		if (Rec.Consumer)
-		{
-			// Same FExpressionInput the engine helper would resolve, reached by
-			// the recorded index: ConnectMaterialExpressions looks the pin up
-			// by name through GetShortenPinName, which drops names like "Input"
-			// to none and misses the reroute declaration's pin entirely.
-			if (FExpressionInput* Input = Rec.Consumer->GetInput(Rec.ConsumerInputIndex))
-			{
-				Input->Connect(NewOutputIndex, NewExpression);
-				bReconnected = true;
-			}
-		}
-		else
-		{
-			// Material output slot: the fork's wiring path clears UseConstant
-			// the same way connect_to_material_property does.
-			bReconnected = UMaterialEditingLibrary::ConnectMaterialProperty(NewExpression, NewOutputName, Rec.Property);
-			if (bReconnected)
-			{
-				ClearPropertyUseConstant(Material->GetEditorOnlyData(), Rec.Property);
-			}
-		}
-
-		if (bReconnected)
-		{
-			TSharedPtr<FJsonObject> Row = MakeShared<FJsonObject>();
-			Row->SetStringField(TEXT("type"), TEXT("output"));
-			Row->SetStringField(TEXT("pin"), Rec.PinName);
-			Row->SetStringField(TEXT("consumer"), Rec.Consumer
-				? MCPMaterialExprDisplayName(Rec.Consumer)
-				: Rec.PinName);
-			Row->SetBoolField(TEXT("nameMatch"), bNameMatch);
-			Reconnected.Add(MakeShared<FJsonValueObject>(Row));
-		}
-		else
-		{
-			TSharedPtr<FJsonObject> Row = MakeShared<FJsonObject>();
-			Row->SetStringField(TEXT("pin"), Rec.PinName);
-			Row->SetStringField(TEXT("reason"), FString::Printf(
-				TEXT("connecting the new expression to '%s'%s failed"),
-				*Rec.PinName,
-				Rec.Consumer ? TEXT("") : TEXT(" (material output)")));
-			Failed.Add(MakeShared<FJsonValueObject>(Row));
-		}
+		if (Match == INDEX_NONE) return Reject(Rec.PinName);
+		Plan.Emplace(Target, Match);
+		auto Row = MakeShared<FJsonObject>();
+		Row->SetStringField(TEXT("type"), TEXT("output"));
+		Row->SetStringField(TEXT("pin"), Rec.PinName);
+		Row->SetStringField(TEXT("consumer"), Rec.Consumer ? MCPMaterialExprDisplayName(Rec.Consumer) : Rec.PinName);
+		Row->SetBoolField(TEXT("nameMatch"), !Old.OutputName.IsNone());
+		Reconnected.Add(MakeShared<FJsonValueObject>(Row));
 	}
 
+	for (int32 Index = 0; Index < Plan.Num(); ++Index)
+	{
+		const FRecordedConsumer& Rec = OldConsumers[Index];
+		if (Rec.Consumer) Rec.Consumer->Modify();
+		else ClearPropertyUseConstant(Material->GetEditorOnlyData(), Rec.Property);
+		Plan[Index].Key->Connect(Plan[Index].Value, NewExpression);
+	}
+	UMaterialEditingLibrary::DeleteMaterialExpression(Material, OldExpression);
 	Material->PostEditChange();
 	Material->MarkPackageDirty();
 
@@ -1751,7 +1648,7 @@ TSharedPtr<FJsonValue> FMaterialHandlers::ReplaceMaterialExpression(const TShare
 	Result->SetNumberField(TEXT("x"), NewExpression->MaterialExpressionEditorX);
 	Result->SetNumberField(TEXT("y"), NewExpression->MaterialExpressionEditorY);
 	Result->SetArrayField(TEXT("reconnected"), Reconnected);
-	Result->SetArrayField(TEXT("failed"), Failed);
+	Result->SetArrayField(TEXT("failed"), TArray<TSharedPtr<FJsonValue>>());
 
 	// The resulting wiring, read back - the same rows
 	// get_material_expression_connections would return.
@@ -1759,15 +1656,7 @@ TSharedPtr<FJsonValue> FMaterialHandlers::ReplaceMaterialExpression(const TShare
 	MCPAppendExpressionConnections(Connections, Material, NewExpression);
 	Result->SetObjectField(TEXT("connections"), Connections);
 
-	// Rollback: the inverse is another replace, back to the old class.
-	{
-		TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
-		Payload->SetStringField(TEXT("assetPath"), Material->GetPathName());
-		Payload->SetStringField(TEXT("expressionName"), NewExpression->GetName());
-		Payload->SetStringField(TEXT("newClass"), OldClass);
-		MCPSetRollback(Result, TEXT("replace_material_expression"), Payload);
-	}
-
+	// Replacing the class again would lose properties. Use the editor undo transaction.
 	return MCPResult(Result);
 }
 
