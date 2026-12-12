@@ -5,7 +5,7 @@
 [![stars](https://img.shields.io/github/stars/db-lyon/ue-mcp)](https://github.com/db-lyon/ue-mcp/stargazers)
 [![MIT](https://img.shields.io/npm/l/ue-mcp)](LICENSE)
 
-**Unreal Engine Model Context Protocol Server** - gives AI assistants deep read/write access to the Unreal Editor through <!-- count:tools -->13<!-- /count --> category tools covering <!-- count:actions -->580+<!-- /count --> actions, plus a YAML flow engine for multi-step workflows and an npm plugin system for extending the surface.
+**Unreal Engine Model Context Protocol Server** - gives AI assistants deep read/write access to the Unreal Editor through <!-- count:tools -->14<!-- /count --> category tools covering <!-- count:actions -->663<!-- /count --> actions, plus a YAML flow engine for multi-step workflows.
 
 On UE 5.8+ it also wraps Epic's entire native AI Toolset Registry - 830 official Unreal tools, called in-process and surfaced as `epic_*` actions in the matching category, e.g. static meshes in `asset`.
 
@@ -70,30 +70,23 @@ If you prefer to configure manually, add to your MCP client config:
 | **Blueprints** | Read/write graphs, add nodes, connect pins, compile, CDO and component property access |
 | **Materials** | Create materials and instances, author expression graphs, set parameters |
 | **Assets** | CRUD, import meshes/textures/animations, datatables, mesh bounds/collision/nav |
-| **Animation** | Anim blueprints, montages, blendspaces, skeletons |
+| **Animation** | Sequences, bone tracks, curves, notifies, skeletons and Control Rig |
 | **VFX** | Niagara systems, emitters, modules, renderers, parameters |
-| **Landscape** | Sculpt terrain, paint weight layers, materials, splines, proxies |
 | **Foliage** | Painting, foliage types, instance queries |
-| **PCG** | Author and execute Procedural Content Generation graphs |
-| **Audio** | SoundCues, MetaSounds, attenuation, ambient audio, submixes |
 | **UI** | UMG widgets, editor utility widgets and blueprints, runtime delegate inspection |
 | **Gameplay** | Physics, collision, navigation, navmesh inspection, behavior trees, EQS, perception, input |
 | **StateTree** | States, tasks, conditions, transitions, bindings, evaluators, parameters |
-| **Chooser** | Chooser tables, columns, rows, result assets |
-| **GAS** | Gameplay Ability System - attributes, abilities, effects, cues, actor stand-up |
 | **Networking** | Replication, dormancy, relevancy, net priority |
 | **Editor** | Console, Python, PIE, viewport, sequencer, build pipeline, logs, editor lifecycle |
 | **Reflection** | Class/struct/enum introspection, gameplay tags, SaveGame inspection |
 | **Project** | Status, INI config, C++ source/header parsing, build |
-| **Fab** | Import assets from your owned Fab library |
-| **Plugins** | Install, configure, and provision UE-MCP extension plugins |
-| **Epic** | Toolset Registry discovery, direct tool calls, agent skills (UE 5.8+) |
-| **Dataflow** | Dataflow graph nodes, pins, variables, templates (UE 5.8+) |
-| **Conversation** | Dialogue graph nodes, speakers, entry points (UE 5.8+) |
-| **Demo** | Built-in 19-step Neon Shrine procedural scene |
-| **Feedback** | Submit tool-gap reports as GitHub issues |
 
-Full parameter-level reference: [Tool Reference](https://ue-mcp.com/docs/tool-reference/).
+Use describe in lean mode (describeOffset, describeMethod) or micro mode
+(offset, method). Continue from nextOffset. For get_bone_track_keys resume at
+startFrame=nextFrame. Without an explicit endFrame the default page is 20 frames.
+Use inputAction for PIE injection and release, and dialogAction for Slate dialogs.
+Native message boxes require an operator. A bridge failure stops a normal flow
+and returns diagnostics including any partial result.
 
 ## Flows
 
@@ -119,7 +112,7 @@ flows:
 flow(action="run", flowName="build_and_check")
 ```
 
-Every one of the <!-- count:actions -->580+<!-- /count --> actions is also a flow task. Flows support step references, retries, rollback, custom tasks in your own `.js`/`.ts`, and shell steps. See [Flows](https://ue-mcp.com/docs/flows/).
+Every one of the <!-- count:actions -->663<!-- /count --> actions is also a flow task. Flows support step references, retries, rollback, custom tasks in your own `.js`/`.ts`, and shell steps. See [Flows](https://ue-mcp.com/docs/flows/).
 
 ## Plugins
 
