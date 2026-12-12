@@ -18,6 +18,7 @@
 
 #include "Handlers/EditorHandlers.h"
 #include "Handlers/PIEInputHelpers_Internal.h"
+#include "Handlers/PIESessionHelpers_Internal.h"
 #include "HandlerRegistry.h"
 #include "MaterialTestFixture.h"
 #include "Misc/AutomationTest.h"
@@ -361,6 +362,18 @@ bool FPIEHoldRegistryAddTickExpireTest::RunTest(const FString& Parameters)
 	const TArray<UEMCPPieInput::FHeldInput> Dropped = Holds.DropAllHolds();
 	TestTrue(TEXT("release returns the dropped hold"), Dropped.Num() == 1);
 	TestFalse(TEXT("ticker released after an explicit release"), Holds.IsTickerRunning());
+
+	auto& Manager = UEMCPPieSession::FPieSessionManager::Get();
+	UEMCPPieSession::FPieSession Config;
+	Config.PIEInstance = 1;
+	auto Session = Manager.AddSession(MoveTemp(Config));
+	TestTrue(TEXT("session hold"), Holds.AddInputHold(0, 1, Fixture.Action, FInputActionValue(true), 15, Session->Serial));
+	TestFalse(TEXT("another owner cannot replace the hold"), Holds.AddInputHold(0, 1, Fixture.Action, FInputActionValue(true), 15));
+	Holds.AddInputHold(1, 1, Fixture.Action, FInputActionValue(true), 15);
+	Manager.StopSession(Session->Id);
+	TestEqual(TEXT("stop only releases owned holds"), Holds.HeldCount(), 1);
+	auto Remaining = Holds.DropHoldsFor(Fixture.Action, 1);
+	TestTrue(TEXT("other player remains"), Remaining.Num() == 1 && Remaining[0].PlayerIndex == 1);
 
 	return true;
 }

@@ -166,13 +166,13 @@ TSharedPtr<FJsonValue> FEditorHandlers::PieInjectInputAction(const TSharedPtr<FJ
 			TEXT("The PIE player at index %d has no Enhanced Input subsystem - the project's input settings may not use Enhanced Input (PlayerInputClass)"), PlayerIndex));
 	}
 
-	Subsystem->InjectInputForAction(Action, Value, {}, {});
 	const bool bHeld = HoldSeconds > 0.0;
-	if (bHeld)
+	if (bHeld && !UEMCPPieInput::FPieInputHoldRegistry::Get().AddInputHold(
+		PlayerIndex, ResolvePieInstanceId(PieWorld), Action, Value, HoldSeconds))
 	{
-		UEMCPPieInput::FPieInputHoldRegistry::Get().AddInputHold(
-			PlayerIndex, ResolvePieInstanceId(PieWorld), Action, Value, HoldSeconds);
+		return MCPError(TEXT("A scripted session already holds this action for this player"));
 	}
+	Subsystem->InjectInputForAction(Action, Value, {}, {});
 
 	TSharedPtr<FJsonObject> Response = MCPSuccess();
 	Response->SetStringField(TEXT("action"), Action->GetPathName());
@@ -212,7 +212,7 @@ TSharedPtr<FJsonValue> FEditorHandlers::PieReleaseInput(const TSharedPtr<FJsonOb
 	TArray<UEMCPPieInput::FHeldInput> Dropped;
 	if (bAll)
 	{
-		Dropped = Holds.DropAllHolds();
+		Dropped = Holds.DropHoldsFor(nullptr, PieInstance);
 	}
 	else
 	{
@@ -226,22 +226,7 @@ TSharedPtr<FJsonValue> FEditorHandlers::PieReleaseInput(const TSharedPtr<FJsonOb
 		Dropped = Holds.DropHoldsFor(Action, PieInstance);
 	}
 
-	// Best-effort zero injection: a hold that ends must not leave the action
-	// stuck at its last held value (a trigger still firing after release).
-	for (const UEMCPPieInput::FHeldInput& Hold : Dropped)
-	{
-		const UInputAction* Action = Hold.Action.Get();
-		UWorld* TargetWorld = UEMCPPieInput::GetPieWorld(Hold.PIEInstance);
-		if (!Action || !TargetWorld || TargetWorld->bIsTearingDown)
-		{
-			continue;
-		}
-		if (UEnhancedInputLocalPlayerSubsystem* Subsystem =
-			UEMCPPieInput::ResolveEnhancedInputSubsystem(UEMCPPieInput::ResolvePieController(TargetWorld, Hold.PlayerIndex)))
-		{
-			Subsystem->InjectInputForAction(Action, UEMCPPieInput::ZeroInputActionValue(Action), {}, {});
-		}
-	}
+	Holds.ReleaseInputs(Dropped);
 
 	TSharedPtr<FJsonObject> Response = MCPSuccess();
 	Response->SetNumberField(TEXT("released"), Dropped.Num());

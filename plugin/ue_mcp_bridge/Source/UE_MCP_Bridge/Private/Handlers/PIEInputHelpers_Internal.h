@@ -342,6 +342,7 @@ namespace UEMCPPieInput
 
 	struct FHeldInput
 	{
+		int32 OwnerSerial = 0; // 0 is direct input
 		int32 PlayerIndex = 0;
 		int32 PIEInstance = INDEX_NONE;
 		TWeakObjectPtr<const UInputAction> Action;
@@ -370,24 +371,26 @@ namespace UEMCPPieInput
 		}
 
 		/** Queue a hold. No-op without an action or a positive duration. */
-		void AddInputHold(int32 PlayerIndex, int32 PIEInstance, const UInputAction* Action,
-			const FInputActionValue& Value, double HoldSeconds)
+		bool AddInputHold(int32 PlayerIndex, int32 PIEInstance, const UInputAction* Action,
+			const FInputActionValue& Value, double HoldSeconds, int32 OwnerSerial = 0)
 		{
 			if (!Action || HoldSeconds <= 0.0)
 			{
-				return;
+				return false;
 			}
 			for (FHeldInput& Hold : Holds)
 			{
 				if (Hold.PIEInstance == PIEInstance && Hold.PlayerIndex == PlayerIndex && Hold.Action.Get() == Action)
 				{
+					if (Hold.OwnerSerial != OwnerSerial) return false;
 					Hold.Value = Value;
 					Hold.SecondsRemaining = HoldSeconds;
 					EnsureTicker();
-					return;
+					return true;
 				}
 			}
 			FHeldInput New;
+			New.OwnerSerial = OwnerSerial;
 			New.PlayerIndex = PlayerIndex;
 			New.PIEInstance = PIEInstance;
 			New.Action = Action;
@@ -395,15 +398,17 @@ namespace UEMCPPieInput
 			New.SecondsRemaining = HoldSeconds;
 			Holds.Add(New);
 			EnsureTicker();
+			return true;
 		}
 
-		/** Remove every hold of one action; returns the holds dropped. */
-		TArray<FHeldInput> DropHoldsFor(const UInputAction* Action, int32 PIEInstance)
+		/** A null action selects all actions in the specified world. */
+		TArray<FHeldInput> DropHoldsFor(const UInputAction* Action, int32 PIEInstance, int32 OwnerSerial = INDEX_NONE)
 		{
 			TArray<FHeldInput> Dropped;
 			for (int32 Index = Holds.Num() - 1; Index >= 0; --Index)
 			{
-				if (Holds[Index].Action.Get() == Action && (PIEInstance == INDEX_NONE || Holds[Index].PIEInstance == PIEInstance))
+				if ((!Action || Holds[Index].Action.Get() == Action) && Holds[Index].PIEInstance == PIEInstance &&
+					(OwnerSerial == INDEX_NONE || Holds[Index].OwnerSerial == OwnerSerial))
 				{
 					Dropped.Add(Holds[Index]);
 					Holds.RemoveAt(Index);
@@ -411,6 +416,20 @@ namespace UEMCPPieInput
 			}
 			MaybeStopTicker();
 			return Dropped;
+		}
+
+		static void ReleaseInputs(const TArray<FHeldInput>& Dropped)
+		{
+			for (const FHeldInput& Hold : Dropped)
+			{
+				const UInputAction* Action = Hold.Action.Get();
+				UWorld* World = GetPieWorld(Hold.PIEInstance);
+				if (!Action || !World || World->bIsTearingDown) continue;
+				if (auto* Subsystem = ResolveEnhancedInputSubsystem(ResolvePieController(World, Hold.PlayerIndex)))
+				{
+					Subsystem->InjectInputForAction(Action, ZeroInputActionValue(Action), {}, {});
+				}
+			}
 		}
 
 		/** Remove every hold; returns the holds dropped, for zero-injection. */
@@ -440,6 +459,7 @@ namespace UEMCPPieInput
 				FHeldInput& Hold = Holds[Index];
 				const UInputAction* Action = Hold.Action.Get();
 				bool bDropped = (Action == nullptr);
+				const bool bExpired = (Hold.SecondsRemaining -= DeltaSeconds) <= 0.0;
 				if (!bDropped)
 				{
 					UWorld* PieWorld = GetPieWorld(Hold.PIEInstance);
@@ -452,7 +472,7 @@ namespace UEMCPPieInput
 						if (UEnhancedInputLocalPlayerSubsystem* Subsystem =
 							ResolveEnhancedInputSubsystem(ResolvePieController(PieWorld, Hold.PlayerIndex)))
 						{
-							Subsystem->InjectInputForAction(Action, Hold.Value, {}, {});
+							Subsystem->InjectInputForAction(Action, bExpired ? ZeroInputActionValue(Action) : Hold.Value, {}, {});
 						}
 						else
 						{
@@ -460,7 +480,7 @@ namespace UEMCPPieInput
 						}
 					}
 				}
-				if (bDropped || (Hold.SecondsRemaining -= DeltaSeconds) <= 0.0)
+				if (bDropped || bExpired)
 				{
 					Holds.RemoveAt(Index);
 				}

@@ -461,16 +461,16 @@ namespace UEMCPPieSession
 				}
 				else
 				{
-					Subsystem->InjectInputForAction(Action, Input.Value, {}, {});
-					if (Input.HoldSeconds > 0.0)
+					const bool bHeld = Input.HoldSeconds > 0.0;
+					if (bHeld && !UEMCPPieInput::FPieInputHoldRegistry::Get().AddInputHold(
+						0, Session.PIEInstance, Action, Input.Value, Input.HoldSeconds, Session.Serial))
 					{
-						UEMCPPieInput::FPieInputHoldRegistry::Get().AddInputHold(
-							0, Session.PIEInstance, Action, Input.Value, Input.HoldSeconds);
-						Input.Outcome = TEXT("injected, held");
+						Input.Outcome = TEXT("action held by another owner");
 					}
 					else
 					{
-						Input.Outcome = TEXT("injected");
+						Subsystem->InjectInputForAction(Action, Input.Value, {}, {});
+						Input.Outcome = bHeld ? TEXT("injected, held") : TEXT("injected");
 					}
 				}
 			}
@@ -753,6 +753,8 @@ namespace UEMCPPieSession
 		// removing an output device that was already removed is a no-op.
 		void FinalizeSession(FPieSession& Session)
 		{
+			auto& Registry = UEMCPPieInput::FPieInputHoldRegistry::Get();
+			Registry.ReleaseInputs(Registry.DropHoldsFor(nullptr, Session.PIEInstance, Session.Serial));
 			if (Session.LogCapture.IsValid())
 			{
 				GLog->RemoveOutputDevice(Session.LogCapture.Get());
