@@ -396,6 +396,12 @@ bool FMeshLodCopyTest::RunTest(const FString& Parameters)
 	if (Copied && MaterialTestActions::SuccessFlag(Copied))
 	{
 		TestEqual(TEXT("target owns two LODs after the copy"), Target->GetNumSourceModels(), 2);
+		auto Self = MakeShared<FJsonObject>();
+		Self->SetStringField(TEXT("sourcePath"), Target->GetPathName());
+		Self->SetStringField(TEXT("targetPath"), Target->GetPathName());
+		Self->SetNumberField(TEXT("targetLod"), 1);
+		const auto Rejected = MaterialTestActions::RunAction(this, Registry, TEXT("copy_lod"), Self);
+		TestTrue(TEXT("copy within one mesh is rejected"), Rejected && !MaterialTestActions::SuccessFlag(Rejected));
 
 		const TSharedPtr<FJsonObject> Readback = MaterialTestActions::RunAction(
 			this, Registry, TEXT("get_mesh_lods"), MeshLodTest::MakePathRequest(Target->GetPathName()));

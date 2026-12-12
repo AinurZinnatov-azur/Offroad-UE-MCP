@@ -143,6 +143,10 @@ bool FEditorPythonResultVariableTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("the error carries the exception"), ErrorText.Contains(TEXT("boom")));
 		TestFalse(TEXT("the error is the script's, not the lookup's"), ErrorText.Contains(TEXT("NameError")));
 	}
+	const auto Reused = RunPythonFile(MissingPath, TEXT("result"));
+	bool bReused = true;
+	TestTrue(TEXT("a previous result cannot leak into this run"),
+		Reused && HasBoolField(Reused, TEXT("resultVariableResolved"), bReused) && !bReused);
 	RemoveScratchScript(MissingPath);
 
 	return true;

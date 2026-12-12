@@ -578,6 +578,41 @@ bool FAnimationWriteTest::RunTest(const FString& Parameters)
 		}
 	}
 
+	{
+		auto Keys = MakeWriteAssetRequest(DstPath);
+		Keys->SetStringField(TEXT("boneName"), RootBoneName);
+		TArray<TSharedPtr<FJsonValue>> Pos, Rot, Scale;
+		for (int32 Frame = 0; Frame <= NumFrames; ++Frame)
+		{
+			Pos.Append(MakeWriteVec3List(Frame, 0, 0));
+			Rot.Append(MakeWriteIdentityQuatList());
+			Scale.Append(MakeWriteVec3List(1, 1, 1));
+		}
+		Keys->SetArrayField(TEXT("positions"), Pos);
+		Keys->SetArrayField(TEXT("rotations"), Rot);
+		Keys->SetArrayField(TEXT("scales"), Scale);
+		auto Set = RunAnimationWriteHandler(Registry, TEXT("set_bone_track_keys"), Keys);
+		TestTrue(TEXT("seed moving track"), Set && MCPWriteTestGetBool(Set, TEXT("success")));
+		auto Request = MakeShared<FJsonObject>();
+		Request->SetStringField(TEXT("sourcePath"), SrcPath);
+		Request->SetStringField(TEXT("destPath"), DstPath);
+		Request->SetArrayField(TEXT("boneNames"), { MakeShared<FJsonValueString>(RootBoneName) });
+		Request->SetBoolField(TEXT("applyToAllDestFrames"), false);
+		auto Result = RunAnimationWriteHandler(Registry, TEXT("copy_bone_pose_between_sequences"), Request);
+		TestTrue(TEXT("single-frame copy succeeds"), Result && MCPWriteTestGetBool(Result, TEXT("success")));
+		bool bPreserved = true;
+		for (int32 Frame = 0; Frame <= NumFrames; ++Frame)
+		{
+			FTransform Actual;
+			DstAnim->GetBoneTransform(Actual, FSkeletonPoseBoneIndex(RootBoneIdx), Frame / 30.0, true);
+			bPreserved &= Actual.GetLocation().Equals(Frame ? FVector(Frame, 0, 0) : FVector(10, 20, 30), 0.01);
+		}
+		TestTrue(TEXT("only the first pose changes"), bPreserved);
+		Request->SetStringField(TEXT("sourcePath"), DstPath);
+		Result = RunAnimationWriteHandler(Registry, TEXT("copy_bone_pose_between_sequences"), Request);
+		TestTrue(TEXT("reject self copy"), Result && !MCPWriteTestGetBool(Result, TEXT("success")));
+	}
+
 	UEMCPTest::CleanupTestObjects({ Anim, BoneAnim, SrcAnim, DstAnim });
 	return true;
 }

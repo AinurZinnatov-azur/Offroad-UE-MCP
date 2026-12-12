@@ -26,6 +26,7 @@
 #include "Materials/MaterialInstanceConstant.h"
 #include "Materials/MaterialExpressionAdd.h"
 #include "Materials/MaterialExpressionMultiply.h"
+#include "Materials/MaterialExpressionConstant3Vector.h"
 #include "Materials/MaterialExpressionNamedReroute.h"
 #include "Materials/MaterialExpressionVectorParameter.h"
 #include "AssetRegistry/AssetRegistryModule.h"
@@ -160,6 +161,33 @@ bool FMaterialReplaceInstancesReplaceTest::RunTest(const FString& Parameters)
 
 	FMCPHandlerRegistry Registry;
 	FMaterialHandlers::RegisterHandlers(Registry);
+
+	{
+		auto* Color = NewObject<UMaterialExpressionConstant3Vector>(Material, TEXT("TestColor"));
+		auto* Consumer = NewObject<UMaterialExpressionMultiply>(Material, TEXT("TestChannels"));
+		Material->GetExpressionCollection().AddExpression(Color);
+		Material->GetExpressionCollection().AddExpression(Consumer);
+		Consumer->A.Connect(1, Color);
+		Consumer->B.Connect(2, Color);
+		auto Request = MakeShared<FJsonObject>();
+		Request->SetStringField(TEXT("assetPath"), Material->GetPathName());
+		Request->SetStringField(TEXT("expressionName"), Color->GetName());
+		Request->SetStringField(TEXT("newClass"), TEXT("Constant4Vector"));
+		auto Result = RunAction(this, Registry, TEXT("replace_material_expression"), Request);
+		TestTrue(TEXT("color replacement succeeds"), Result && SuccessFlag(Result));
+		TestEqual(TEXT("R preserved"), Consumer->A.OutputIndex, 1);
+		TestEqual(TEXT("G preserved"), Consumer->B.OutputIndex, 2);
+		TestFalse(TEXT("no lossy rollback"), Result && Result->HasField(TEXT("rollback")));
+		UMaterialExpression* Original = Consumer->A.Expression;
+		if (Original)
+		{
+			Request->SetStringField(TEXT("expressionName"), Original->GetName());
+			Request->SetStringField(TEXT("newClass"), TEXT("Constant"));
+			Result = RunAction(this, Registry, TEXT("replace_material_expression"), Request);
+			TestTrue(TEXT("reject missing channels"), Result && !SuccessFlag(Result));
+			TestTrue(TEXT("keep original wiring"), Consumer->A.Expression == Original && Consumer->B.Expression == Original);
+		}
+	}
 
 	// Move Multiply off the origin first so the "new expression lands on the
 	// old position" assertion proves position carry-over rather than a shared
