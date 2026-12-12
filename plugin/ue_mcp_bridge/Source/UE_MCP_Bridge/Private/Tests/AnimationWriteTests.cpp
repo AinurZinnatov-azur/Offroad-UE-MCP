@@ -2,7 +2,8 @@
 // by the fixture
 // (SequencerTestFixture.h) from the engine's own SkeletalCube mesh and
 // skeleton: 30-frame AnimSequences (1.0 second at 30 fps) with a dense root
-// bone track and one float curve "TestCurve". Nothing is saved, and cleanup
+// bone track and one float curve "TestCurve". Only the unattended round trip
+// saves a copy under Saved/Automation. Cleanup
 // marks packages garbage with the dirty flag cleared.
 // Helper names here are unique across the test suite: the module builds as a
 // unity build and anonymous namespaces merge.
@@ -28,6 +29,9 @@
 #include "Animation/AnimSequence.h"
 #include "Animation/Skeleton.h"
 #include "BoneIndices.h"
+#include "Editor/Transactor.h"
+#include "Misc/PackageName.h"
+#include "UObject/SavePackage.h"
 
 namespace
 {
@@ -585,8 +589,11 @@ bool FAnimationWriteTest::RunTest(const FString& Parameters)
 		for (int32 Frame = 0; Frame <= NumFrames; ++Frame)
 		{
 			Pos.Append(MakeWriteVec3List(Frame, 0, 0));
-			Rot.Append(MakeWriteIdentityQuatList());
-			Scale.Append(MakeWriteVec3List(1, 1, 1));
+			const FQuat Q(FVector::UpVector, Frame * 0.01);
+			Rot.Add(MakeShared<FJsonValueArray>(TArray<TSharedPtr<FJsonValue>>{
+				MakeShared<FJsonValueNumber>(Q.X), MakeShared<FJsonValueNumber>(Q.Y),
+				MakeShared<FJsonValueNumber>(Q.Z), MakeShared<FJsonValueNumber>(Q.W) }));
+			Scale.Append(MakeWriteVec3List(1 + Frame * 0.01, 1, 1));
 		}
 		Keys->SetArrayField(TEXT("positions"), Pos);
 		Keys->SetArrayField(TEXT("rotations"), Rot);
@@ -598,16 +605,47 @@ bool FAnimationWriteTest::RunTest(const FString& Parameters)
 		Request->SetStringField(TEXT("destPath"), DstPath);
 		Request->SetArrayField(TEXT("boneNames"), { MakeShared<FJsonValueString>(RootBoneName) });
 		Request->SetBoolField(TEXT("applyToAllDestFrames"), false);
+		const bool bHeadless = FParse::Param(FCommandLine::Get(), TEXT("nullrhi")) && FApp::IsUnattended();
+		UTransactor* Transactions = GEditor ? GEditor->Trans.Get() : nullptr;
+		const FGuid Before = Transactions ? Transactions->GetUndoContext().TransactionId : FGuid();
 		auto Result = RunAnimationWriteHandler(Registry, TEXT("copy_bone_pose_between_sequences"), Request);
 		TestTrue(TEXT("single-frame copy succeeds"), Result && MCPWriteTestGetBool(Result, TEXT("success")));
-		bool bPreserved = true;
-		for (int32 Frame = 0; Frame <= NumFrames; ++Frame)
+		auto Matches = [&](UAnimSequence* Sequence, bool bCopied)
 		{
-			FTransform Actual;
-			DstAnim->GetBoneTransform(Actual, FSkeletonPoseBoneIndex(RootBoneIdx), Frame / 30.0, true);
-			bPreserved &= Actual.GetLocation().Equals(Frame ? FVector(Frame, 0, 0) : FVector(10, 20, 30), 0.01);
+			if (!Sequence) return false;
+			for (int32 Frame = 0; Frame <= NumFrames; ++Frame)
+			{
+				FTransform Actual;
+				Sequence->GetBoneTransform(Actual, FSkeletonPoseBoneIndex(RootBoneIdx), Frame / 30.0, true);
+				const FTransform Expected(FQuat(FVector::UpVector, Frame * 0.01),
+					bCopied && !Frame ? FVector(10, 20, 30) : FVector(Frame, 0, 0),
+					FVector(1 + Frame * 0.01, 1, 1));
+				if (!Actual.Equals(Expected, 0.001)) return false;
+			}
+			return true;
+		};
+		TestTrue(TEXT("only the first pose changes"), Matches(DstAnim, true));
+		if (bHeadless)
+		{
+			// /Temp maps to Saved. A distinct package path prevents LoadObject
+			// from returning the original sequence from the object cache.
+			const FString Package = TEXT("/Temp/Automation/UEMCP/") + FGuid::NewGuid().ToString()
+				+ TEXT("/") + DstAnim->GetName();
+			const FString Filename = FPackageName::LongPackageNameToFilename(Package, FPackageName::GetAssetPackageExtension());
+			FSavePackageArgs SaveArgs;
+			SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
+			SaveArgs.SaveFlags = SAVE_KeepDirty;
+			if (TestTrue(TEXT("save fixture"), UPackage::SavePackage(DstAnim->GetPackage(), DstAnim, *Filename, SaveArgs)))
+			{
+				UAnimSequence* Loaded = LoadObject<UAnimSequence>(nullptr, *(Package + TEXT(".") + DstAnim->GetName()));
+				TestTrue(TEXT("all poses survive reload"), Loaded != DstAnim && Matches(Loaded, true));
+			}
+			const FTransactionContext Last = Transactions ? Transactions->GetUndoContext() : FTransactionContext();
+			const bool bOurUndo = Last.TransactionId.IsValid() && Last.TransactionId != Before &&
+				Last.Title.EqualTo(NSLOCTEXT("UEMCPBridge", "AnimCopyBonePose", "Animation: copy bone pose between sequences"));
+			TestTrue(TEXT("undo restores the prior track"), bOurUndo && GEditor->UndoTransaction() && Matches(DstAnim, false));
+			AddInfo(FString::Printf(TEXT("Headless pose round trip: %s"), *Filename));
 		}
-		TestTrue(TEXT("only the first pose changes"), bPreserved);
 		Request->SetStringField(TEXT("sourcePath"), DstPath);
 		Result = RunAnimationWriteHandler(Registry, TEXT("copy_bone_pose_between_sequences"), Request);
 		TestTrue(TEXT("reject self copy"), Result && !MCPWriteTestGetBool(Result, TEXT("success")));

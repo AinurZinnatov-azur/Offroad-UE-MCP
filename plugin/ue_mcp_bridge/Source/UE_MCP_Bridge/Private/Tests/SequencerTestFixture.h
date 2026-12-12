@@ -163,6 +163,8 @@ namespace UEMCPTest
 		Controller.NotifyPopulated();
 		Controller.CloseBracket(/*bShouldTransact*/ false);
 
+		// Finish the initial ACL build before the test edits these same tracks.
+		Sequence->CacheDerivedDataForCurrentPlatform();
 		FAssetRegistryModule::AssetCreated(Sequence);
 		return Sequence;
 	}

@@ -188,6 +188,16 @@ bool FAnimationReadTest::RunTest(const FString& Parameters)
 		const auto Page = RunAnimationHandler(Registry, TEXT("get_bone_track_keys"), Request);
 		double Next = 0;
 		TestTrue(TEXT("bone page has a resume frame"), Page && Page->TryGetNumberField(TEXT("nextFrame"), Next) && Next == 3);
+		for (int32 Start = 3; Start <= NumFrames; Start += 3)
+		{
+			Request->SetNumberField(TEXT("startFrame"), Next);
+			const auto More = RunAnimationHandler(Registry, TEXT("get_bone_track_keys"), Request);
+			const int32 End = FMath::Min(Start + 2, NumFrames);
+			TestTrue(TEXT("pages are contiguous and terminate"), More &&
+				More->GetNumberField(TEXT("startFrame")) == Start && More->GetNumberField(TEXT("endFrame")) == End &&
+				(End == NumFrames ? !More->HasField(TEXT("nextFrame")) :
+					More->TryGetNumberField(TEXT("nextFrame"), Next) && Next == End + 1));
+		}
 		Request->SetNumberField(TEXT("startFrame"), 0);
 		Request->SetNumberField(TEXT("endFrame"), 1);
 		const TSharedPtr<FJsonObject> TrackKeys = RunAnimationHandler(
