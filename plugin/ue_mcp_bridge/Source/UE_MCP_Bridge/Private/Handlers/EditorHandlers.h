@@ -106,6 +106,7 @@ private:
 class FEditorHandlers
 {
 public:
+	static void ShutdownAutomation();
 	// Register all editor handlers
 	static void RegisterHandlers(class FMCPHandlerRegistry& Registry);
 

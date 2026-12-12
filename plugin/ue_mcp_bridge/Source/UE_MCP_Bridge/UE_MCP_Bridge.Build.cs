@@ -77,6 +77,7 @@ public class UE_MCP_Bridge : ModuleRules
 				"AnimationBlueprintLibrary",
 				"AnimGraph",
 				"AssetRegistry",
+				"AutomationController",
 				"AssetTools",
 				"BlueprintEditorLibrary",
 				"BlueprintGraph",
