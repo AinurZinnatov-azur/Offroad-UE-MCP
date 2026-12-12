@@ -126,10 +126,6 @@ bool FEditorPythonResultVariableTest::RunTest(const FString& Parameters)
 	const FString MissingPath = WriteScratchScript(
 		TEXT("Missing"),
 		TEXT("raise RuntimeError('boom before assignment')\n"));
-	// The lookup of the never-bound name fails too, and its NameError traceback
-	// is logged line by line like the script's own. The three patterns from
-	// round 1 are still registered, so only the new line type is added here.
-	AddExpectedError(TEXT("NameError"), EAutomationExpectedErrorFlags::Contains, /*Occurrences*/ 0);
 	const TSharedPtr<FJsonObject> MissingResponse = RunPythonFile(MissingPath, TEXT("uemcp_never_bound"));
 	TestTrue(TEXT("a script that never binds still returns an object"), MissingResponse.IsValid());
 	if (MissingResponse.IsValid())
@@ -147,6 +143,14 @@ bool FEditorPythonResultVariableTest::RunTest(const FString& Parameters)
 	bool bReused = true;
 	TestTrue(TEXT("a previous result cannot leak into this run"),
 		Reused && HasBoolField(Reused, TEXT("resultVariableResolved"), bReused) && !bReused);
+	FMCPHandlerRegistry Registry;
+	FEditorHandlers::RegisterHandlers(Registry);
+	auto Inline = MakeShared<FJsonObject>();
+	Inline->SetStringField(TEXT("resultVariable"), TEXT("result"));
+	Inline->SetStringField(TEXT("code"), TEXT("raise RuntimeError('boom before assignment')"));
+	auto Response = Registry.ExecuteHandler(TEXT("execute_python"), Inline);
+	TestTrue(TEXT("inline script cannot reuse the previous result"), Response &&
+		HasBoolField(Response->AsObject(), TEXT("resultVariableResolved"), bReused) && !bReused);
 	RemoveScratchScript(MissingPath);
 
 	return true;

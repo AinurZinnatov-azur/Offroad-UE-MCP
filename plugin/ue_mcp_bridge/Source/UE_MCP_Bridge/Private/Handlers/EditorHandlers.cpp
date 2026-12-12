@@ -346,6 +346,71 @@ TSharedPtr<FJsonValue> FEditorHandlers::ExecuteCommand(const TSharedPtr<FJsonObj
 	return MCPResult(Result);
 }
 
+namespace
+{
+	// Both file and inline scripts share the console namespace. Temporarily
+	// remove only the requested binding so a failed run cannot return old data.
+	bool RunMCPPythonCommand(IPythonScriptPlugin& Plugin, FPythonCommandEx& Script, const FString& Name,
+		FString& ResultText, bool& bResolved)
+	{
+		auto Eval = [&Plugin](const FString& Code, FString& Out)
+		{
+			FPythonCommandEx Command;
+			Command.Command = Code;
+			Command.ExecutionMode = EPythonCommandExecutionMode::EvaluateStatement;
+			Command.FileExecutionScope = EPythonFileExecutionScope::Public;
+			const bool bOk = Plugin.ExecPythonCommandEx(Command);
+			Out = Command.CommandResult;
+			return bOk;
+		};
+		FString Backup;
+		FString Ignored;
+		if (!Name.IsEmpty())
+		{
+			for (TCHAR Character : Name)
+			{
+				if (!FChar::IsAlnum(Character) && Character != TEXT('_'))
+				{
+					Script.CommandResult = TEXT("resultVariable must be a variable name");
+					return false;
+				}
+			}
+			if (FChar::IsDigit(Name[0]) || Name.StartsWith(TEXT("__")))
+			{
+				Script.CommandResult = TEXT("resultVariable must be a non-special variable name");
+				return false;
+			}
+			Backup = TEXT("_uemcp_") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+			if (!Eval(FString::Printf(TEXT("globals().update(%s={'%s': globals().pop('%s')} if '%s' in globals() else {})"),
+				*Backup, *Name, *Name, *Name), Ignored))
+			{
+				Script.CommandResult = TEXT("Could not isolate resultVariable");
+				return false;
+			}
+		}
+
+		const bool bOk = Plugin.ExecPythonCommandEx(Script);
+		ResultText = Script.CommandResult;
+		if (!Name.IsEmpty())
+		{
+			FString Found;
+			const FString Key = TEXT("'") + Name + TEXT("'");
+			if (Eval(Key + TEXT(" in globals()"), Found) && Found == TEXT("True"))
+			{
+				FString Value;
+				bResolved = Eval(TEXT("globals()[") + Key + TEXT("]"), Value);
+				if (bResolved) ResultText = MoveTemp(Value);
+			}
+			if (!Eval(FString::Printf(TEXT("globals().update(globals().pop('%s', {}))"), *Backup), Ignored))
+			{
+				Script.CommandResult += TEXT(" Failed to restore previous resultVariable");
+				return false;
+			}
+		}
+		return bOk;
+	}
+}
+
 TSharedPtr<FJsonValue> FEditorHandlers::ExecutePython(const TSharedPtr<FJsonObject>& Params)
 {
 	FString Code;
@@ -362,34 +427,10 @@ TSharedPtr<FJsonValue> FEditorHandlers::ExecutePython(const TSharedPtr<FJsonObje
 	PythonCommand.ExecutionMode = EPythonCommandExecutionMode::ExecuteFile;
 	PythonCommand.FileExecutionScope = EPythonFileExecutionScope::Public;
 
-	bool bSuccess = PythonPlugin->ExecPythonCommandEx(PythonCommand);
-
-	// #732: a first-class result channel. In ExecuteFile mode CommandResult is
-	// normally empty and a top-level `return` is illegal, so scripts were forced
-	// to use print() as transport - mixing application data with diagnostics and
-	// duplicating it across log_output/output. When the caller names a
-	// resultVariable, evaluate it in the Public (__main__) scope the script just
-	// ran in and surface it as `result`, leaving print()/log as diagnostics only.
-	//
-	// The lookup runs whatever the script did. A script that raises halfway
-	// through has usually already bound the names the caller asked for, and the
-	// partial value is exactly what tells them how far it got - discarding it
-	// because the run ended in an exception loses the diagnostic, not the noise.
-	FString ResultText = PythonCommand.CommandResult;
 	const FString ResultVariable = OptionalString(Params, TEXT("resultVariable"));
+	FString ResultText;
 	bool bResultVariableResolved = false;
-	if (!ResultVariable.IsEmpty())
-	{
-		FPythonCommandEx EvalCommand;
-		EvalCommand.Command = ResultVariable;
-		EvalCommand.ExecutionMode = EPythonCommandExecutionMode::EvaluateStatement;
-		EvalCommand.FileExecutionScope = EPythonFileExecutionScope::Public;
-		if (PythonPlugin->ExecPythonCommandEx(EvalCommand))
-		{
-			ResultText = EvalCommand.CommandResult;
-			bResultVariableResolved = true;
-		}
-	}
+	const bool bSuccess = RunMCPPythonCommand(*PythonPlugin, PythonCommand, ResultVariable, ResultText, bResultVariableResolved);
 
 	TSharedPtr<FJsonObject> Result = MakeShared<FJsonObject>();
 	Result->SetBoolField(TEXT("success"), bSuccess);
@@ -468,28 +509,10 @@ TSharedPtr<FJsonValue> FEditorHandlers::RunPythonFile(const TSharedPtr<FJsonObje
 		PythonCommand.Command += TEXT(" ") + A;
 	}
 
-	bool bSuccess = PythonPlugin->ExecPythonCommandEx(PythonCommand);
-
-	// #732: same first-class result channel as execute_python. The file runs in
-	// the Public (__main__) scope, so a named resultVariable can be read back.
-	// As there, the lookup runs even when the script raised: a file that fails
-	// partway has usually bound the names the caller asked for, and the partial
-	// value is what says how far it got.
-	FString ResultText = PythonCommand.CommandResult;
 	const FString ResultVariable = OptionalString(Params, TEXT("resultVariable"));
+	FString ResultText;
 	bool bResultVariableResolved = false;
-	if (!ResultVariable.IsEmpty())
-	{
-		FPythonCommandEx EvalCommand;
-		EvalCommand.Command = ResultVariable;
-		EvalCommand.ExecutionMode = EPythonCommandExecutionMode::EvaluateStatement;
-		EvalCommand.FileExecutionScope = EPythonFileExecutionScope::Public;
-		if (PythonPlugin->ExecPythonCommandEx(EvalCommand))
-		{
-			ResultText = EvalCommand.CommandResult;
-			bResultVariableResolved = true;
-		}
-	}
+	const bool bSuccess = RunMCPPythonCommand(*PythonPlugin, PythonCommand, ResultVariable, ResultText, bResultVariableResolved);
 
 	TSharedPtr<FJsonObject> Result = MakeShared<FJsonObject>();
 	Result->SetBoolField(TEXT("success"), bSuccess);
