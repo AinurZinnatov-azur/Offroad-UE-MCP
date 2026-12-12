@@ -510,6 +510,19 @@ TSharedPtr<FJsonValue> FAnimationHandlers::HandleGetBoneTrackKeys(const TSharedP
 	auto Root = MCPSuccess();
 	Root->SetStringField(TEXT("boneName"), BoneName);
 	Root->SetNumberField(TEXT("numKeys"), MaxKeys);
+	// Explicit windows are also used for write verification.
+	if (!Params->HasField(TEXT("endFrame")) || Params->HasField(TEXT("pageSize")))
+	{
+		const int32 PageSize = OptionalInt(Params, TEXT("pageSize"), 20);
+		if (PageSize < 1 || PageSize > 256) return MCPError(TEXT("pageSize must be in [1,256]"));
+		if (EndFrame - StartFrame >= PageSize)
+		{
+			EndFrame = StartFrame + PageSize - 1;
+			Root->SetNumberField(TEXT("nextFrame"), EndFrame + 1);
+		}
+	}
+	Root->SetNumberField(TEXT("startFrame"), StartFrame);
+	Root->SetNumberField(TEXT("endFrame"), EndFrame);
 
 	TArray<TSharedPtr<FJsonValue>> PosArr;
 	TArray<TSharedPtr<FJsonValue>> RotArr;
