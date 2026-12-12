@@ -81,6 +81,11 @@ function cppRegistrations() {
     }
   }
   walk(CPP_HANDLERS);
+  // Engine state is answered directly on the socket thread before registry dispatch.
+  const bridge = fs.readFileSync(path.join(CPP_HANDLERS, "../BridgeServer.cpp"), "utf8");
+  if (bridge.includes('if (Method == TEXT("get_engine_state"))')) {
+    methods.set("get_engine_state", [{file:"BridgeServer.cpp"}]);
+  }
   // method -> every other method backed by the same handler function.
   const aliases = new Map();
   for (const names of byHandlerFn.values()) {

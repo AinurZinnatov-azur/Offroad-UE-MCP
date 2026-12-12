@@ -44,6 +44,22 @@ try {
   assert.equal((await run(undefined,{jobId:slow.jobId,testCommand:"cancel"})).status,"cancelled");
   assert.equal((await run("BridgeFixture.Slow",{timeoutSeconds:1})).status,"timeout");
   assert.equal((await run(frames)).passed,1);
+  if (process.argv[3]) {
+    const control = fs.readFileSync(process.argv[3],"utf8");
+    const names = [...control.matchAll(/Test Completed\. Result=\{Success\} Name=\{[^}]*\} Path=\{(UE\.MCP\.[^}]+)\}/g)].map(m=>m[1]).sort();
+    assert.ok(names.length && !control.includes("Result={Fail"));
+    const all = await run("UE.MCP.",{maxTests:1000,timeoutSeconds:150});
+    assert.equal(all.status,"completed");
+    assert.equal(all.truncated,false);
+    assert.deepEqual(all.results.filter(t=>t.passed).map(t=>t.test).sort(),names);
+    assert.equal(all.selected,names.length);
+    console.log("MATCH UE.MCP",names.length);
+  }
+  const setup={device:"fixture",platform:"Win64",quality:"nullrhi",scenario:"idle",warmup:"after automation"};
+  const stats=await projectTool.handler(ctx,{action:"performance_sample",diagnostic:{setup,count:3}});
+  console.log("editor sample",JSON.stringify(stats));
+  assert.ok(stats.samples.length>=2);
+  assert.ok(stats.samples.every(s=>s.memoryMiB>0 && s.frameMs>0 && s.gpuMs===undefined));
   console.log("PASS fixture");
 } finally {
   if (ours && bridge.isConnected && JSON.parse(fs.readFileSync(path.join(dir,"Saved/UE_MCP_Bridge/port.json"))).pid===lock.pid)

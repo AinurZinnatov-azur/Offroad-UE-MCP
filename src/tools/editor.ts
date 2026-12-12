@@ -332,7 +332,7 @@ export const editorTool: ToolDef = categoryTool(
     pie_set_player_view: bp("Point the running PIE player's view (control rotation) at a pitch/yaw/roll so a capture frames the intended direction. Requires PIE. Params: pitch?, yaw?, roll? (#671)", "pie_set_player_view", (p) => ({ pitch: p.pitch, yaw: p.yaw, roll: p.roll })),
     stage_game_input: bp("Stage input for the running game: set input mode (gameOnly|gameAndUI|uiOnly) and mouse cursor so injected/simulated input reaches the pawn. This only sets the mode - the injection itself lives in pie_inject_key / pie_inject_input_action, not here. Requires PIE. Params: inputMode? (default gameOnly), showMouseCursor? (#671)", "stage_game_input", (p) => ({ inputMode: p.inputMode, showMouseCursor: p.showMouseCursor })),
     run_automation_tests: {
-      description: "Run UE tests across frames. filter?, maxTests? (50), timeoutSeconds? (300). Wait by default or use background=true then testCommand=poll/cancel with jobId. Check truncated, matched, failed, skipped and unfinished.",
+      description: "Run UE tests across frames. Wait by default or use background=true then testCommand=poll/cancel with jobId. Check truncated, matched, failed, skipped and unfinished. Params: filter?, maxTests?, timeoutSeconds?, background?, jobId?, testCommand?",
       bridge: "run_automation_tests",
       handler: automationRun,
     },

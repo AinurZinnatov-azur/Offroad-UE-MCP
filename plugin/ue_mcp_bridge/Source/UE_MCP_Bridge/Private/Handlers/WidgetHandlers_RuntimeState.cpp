@@ -6,6 +6,14 @@
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Widget.h"
+#include "EdGraphSchema_K2.h"
+#include "Engine/Blueprint.h"
+#include "K2Node_CallFunction.h"
+#include "K2Node_VariableGet.h"
+#include "Widgets/SWidget.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Widgets/SWindow.h"
+#include "Layout/WidgetPath.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -51,7 +59,7 @@ namespace WidgetRuntimeState
 		FString HierarchyPath;
 	};
 
-	static TSharedPtr<FJsonObject> SerializeWidgetNode(const FInspectNode& Target, const TArray<FString>& PropertyNames)
+	static TSharedPtr<FJsonObject> SerializeWidgetNode(const FInspectNode& Target, const TArray<FString>& PropertyNames, bool bDiagnose)
 	{
 		UWidget* Widget = Target.Widget;
 		TSharedPtr<FJsonObject> Node = MakeShared<FJsonObject>();
@@ -74,6 +82,47 @@ namespace WidgetRuntimeState
 			Properties->SetField(PropertyName, FMCPJsonSerializer::SerializeObjectProperty(Widget, Property));
 		}
 		Node->SetObjectField(TEXT("properties"), Properties);
+		if (bDiagnose)
+		{
+			Node->SetStringField(TEXT("visibilityBinding"), Widget->VisibilityDelegate.GetFunctionName().ToString());
+			Node->SetStringField(TEXT("enabledBinding"), Widget->bIsEnabledDelegate.GetFunctionName().ToString());
+			// Observe the live Slate chain without constructing missing widgets.
+			const TSharedPtr<SWidget> Slate = Widget->GetCachedWidget();
+			Node->SetBoolField(TEXT("hasSlate"), Slate.IsValid());
+			TArray<TSharedPtr<FJsonValue>> Blockers;
+			int32 Depth = 0;
+			for (auto Cursor = Slate; Cursor.IsValid(); ++Depth, Cursor = Cursor->GetParentWidget())
+			{
+				const EVisibility Visibility = Cursor->GetVisibility();
+				const bool bHit = Depth ? Visibility.AreChildrenHitTestVisible() : Visibility.IsHitTestVisible();
+				if (Cursor->IsEnabled() && Visibility.IsVisible() && bHit) continue;
+				auto Row = MakeShared<FJsonObject>();
+				Row->SetNumberField(TEXT("depth"), Depth);
+				Row->SetStringField(TEXT("type"), Cursor->GetTypeAsString());
+				Row->SetBoolField(TEXT("enabled"), Cursor->IsEnabled());
+				Row->SetStringField(TEXT("visibility"), Visibility.ToString());
+				Row->SetBoolField(TEXT("hitTest"), bHit);
+				Blockers.Add(MCPResult(Row));
+			}
+			Node->SetArrayField(TEXT("blockers"), Blockers);
+			if (Slate.IsValid() && FSlateApplication::IsInitialized())
+			{
+				auto& App = FSlateApplication::Get();
+				const auto Window = App.FindWidgetWindow(Slate.ToSharedRef());
+				Node->SetBoolField(TEXT("hasWindow"), Window.IsValid());
+				const FGeometry& Geometry = Slate->GetCachedGeometry();
+				if (Window && Geometry.GetLocalSize().GetMin() > 0)
+				{
+					const FVector2D Center = Geometry.LocalToAbsolute(Geometry.GetLocalSize() * 0.5f);
+					const FWidgetPath Hit = App.LocateWindowUnderMouse(Center, {Window.ToSharedRef()}, false, 0);
+					if (Hit.IsValid())
+					{
+						Node->SetBoolField(TEXT("centerHit"), Hit.ContainsWidget(Slate.Get()));
+						Node->SetStringField(TEXT("centerTarget"), Hit.GetLastWidget()->GetTypeAsString());
+					}
+				}
+			}
+		}
 		if (MissingProperties.Num() > 0)
 		{
 			Node->SetArrayField(TEXT("missingProperties"), MissingProperties);
@@ -89,6 +138,53 @@ namespace WidgetRuntimeState
 		}
 		return ChildClassFilter.IsEmpty()
 			|| Widget->GetClass()->GetName().Contains(ChildClassFilter, ESearchCase::IgnoreCase);
+	}
+
+	// Report only direct graph links. A call node is a possible writer, never proof it ran.
+	static TSharedPtr<FJsonObject> InspectDirectWriters(UClass* WidgetClass, const FString& Child)
+	{
+		auto Result = MakeShared<FJsonObject>();
+		TArray<TSharedPtr<FJsonValue>> Writers;
+		int32 GraphCount = 0;
+		int32 Found = 0;
+		for (UClass* Owner = WidgetClass; Owner; Owner = Owner->GetSuperClass())
+		{
+			const auto* BP = Cast<UBlueprint>(Owner->ClassGeneratedBy);
+			if (!BP) continue;
+			TArray<UEdGraph*> Graphs;
+			BP->GetAllGraphs(Graphs);
+			for (const UEdGraph* Graph : Graphs)
+			{
+				if (!Graph) continue;
+				++GraphCount;
+				for (UEdGraphNode* GraphNode : Graph->Nodes)
+				{
+					const auto* Call = Cast<UK2Node_CallFunction>(GraphNode);
+					if (!Call) continue;
+					const FName Setter = Call->FunctionReference.GetMemberName();
+					if (Setter != TEXT("SetVisibility") && Setter != TEXT("SetIsEnabled")) continue;
+					const auto* Target = Call->FindPin(UEdGraphSchema_K2::PN_Self, EGPD_Input);
+					if (!Target) continue;
+					for (const auto* Link : Target->LinkedTo)
+					{
+						const auto* Getter = Link ? Cast<UK2Node_VariableGet>(Link->GetOwningNode()) : nullptr;
+						if (!Getter || Getter->GetVarNameString() != Child) continue;
+						if (++Found > 32) break;
+						auto Row = MakeShared<FJsonObject>();
+						Row->SetStringField(TEXT("asset"), BP->GetPathName());
+						Row->SetStringField(TEXT("graph"), Graph->GetName());
+						Row->SetStringField(TEXT("node"), Call->NodeGuid.ToString());
+						Row->SetStringField(TEXT("setter"), Setter.ToString());
+						Writers.Add(MCPResult(Row));
+						break;
+					}
+				}
+			}
+		}
+		Result->SetNumberField(TEXT("graphs"), GraphCount);
+		Result->SetNumberField(TEXT("total"), Found);
+		Result->SetArrayField(TEXT("possibleWriters"), Writers);
+		return Result;
 	}
 
 	static int32 ResolvePIEInstance(const UWorld* World)
@@ -159,6 +255,8 @@ TSharedPtr<FJsonValue> FWidgetHandlers::InspectRuntimeInstances(const TSharedPtr
 		Matches.SetNum(MaxInstances);
 	}
 
+	const bool bDiagnose = OptionalBool(Params, TEXT("diagnose"));
+	TMap<UClass*, TSharedPtr<FJsonObject>> DirectWriters;
 	TArray<TSharedPtr<FJsonValue>> InstanceResults;
 	for (UUserWidget* Match : Matches)
 	{
@@ -168,6 +266,12 @@ TSharedPtr<FJsonValue> FWidgetHandlers::InspectRuntimeInstances(const TSharedPtr
 		Instance->SetStringField(TEXT("path"), Match->GetPathName());
 		Instance->SetStringField(TEXT("outerPath"), GetPathNameSafe(Match->GetOuter()));
 		Instance->SetBoolField(TEXT("inViewport"), Match->IsInViewport());
+		if (bDiagnose && !ChildName.IsEmpty())
+		{
+			auto& Direct = DirectWriters.FindOrAdd(Match->GetClass());
+			if (!Direct) Direct = InspectDirectWriters(Match->GetClass(), ChildName);
+			Instance->SetObjectField(TEXT("directCalls"), Direct);
+		}
 
 		if (APlayerController* OwningPlayer = Match->GetOwningPlayer())
 		{
@@ -212,7 +316,7 @@ TSharedPtr<FJsonValue> FWidgetHandlers::InspectRuntimeInstances(const TSharedPtr
 		TArray<TSharedPtr<FJsonValue>> NodeValues;
 		for (const FInspectNode& Node : Nodes)
 		{
-			NodeValues.Add(MakeShared<FJsonValueObject>(SerializeWidgetNode(Node, PropertyNames)));
+			NodeValues.Add(MakeShared<FJsonValueObject>(SerializeWidgetNode(Node, PropertyNames, bDiagnose)));
 		}
 		Instance->SetArrayField(TEXT("nodes"), NodeValues);
 		Instance->SetNumberField(TEXT("nodeCount"), TotalNodeCount);
@@ -312,3 +416,30 @@ TSharedPtr<FJsonValue> FWidgetHandlers::ListInteractiveWidgets(const TSharedPtr<
 	Result->SetBoolField(TEXT("truncated"), Offset + Widgets.Num() < TotalCount);
 	return MCPResult(Result);
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Components/Button.h"
+#include "Misc/AutomationTest.h"
+#include "Widgets/Layout/SBox.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMCPWidgetDiagnosticsTest, "UE.MCP.Widget.DiagnosticAncestry",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FMCPWidgetDiagnosticsTest::RunTest(const FString& Parameters)
+{
+	UButton* Button = NewObject<UButton>();
+	const TSharedRef<SWidget> Child = Button->TakeWidget();
+	const TSharedRef<SBox> Parent = SNew(SBox).IsEnabled(false)[Child];
+	const auto Result = WidgetRuntimeState::SerializeWidgetNode({Button, TEXT("Test")}, {}, true);
+	TestTrue(TEXT("Cached Slate node"), Result->GetBoolField(TEXT("hasSlate")));
+	TestTrue(TEXT("Window lookup still runs on original child after ancestry walk"),
+		Result->HasField(TEXT("hasWindow")) && !Result->GetBoolField(TEXT("hasWindow")));
+	const auto& Blockers = Result->GetArrayField(TEXT("blockers"));
+	TestTrue(TEXT("Ancestor blocks the enabled child"), Blockers.ContainsByPredicate([](const TSharedPtr<FJsonValue>& Row)
+	{
+		const auto& Obj = Row->AsObject();
+		return Obj->GetNumberField(TEXT("depth")) > 0 && !Obj->GetBoolField(TEXT("enabled"));
+	}));
+	return true;
+}
+#endif

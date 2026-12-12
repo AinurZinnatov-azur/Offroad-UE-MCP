@@ -36,6 +36,8 @@ const PER_SESSION: Record<string, string> = {
   "session-surface.ts": "One tool graph per editor, and the union advertised from them.",
   "session-env.ts": "Reports which environment variables flatten the registered editors.",
   "editor-gate.ts": "Routes a call to an editor and refuses an untargeted change.",
+  "automation-run.ts": "Polls jobs of the selected editor only.",
+  "diagnostics.ts": "Uses the addressed editor and its project reports.",
   "editor-control.ts": "Starts, stops and builds one project's editor process.",
   "editor-target.ts": "Resolves one project's bridge from its own port lockfile.",
   "editor-flag.ts": "Turns --editor into the project a one-shot command acts on.",

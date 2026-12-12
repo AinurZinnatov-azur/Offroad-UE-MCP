@@ -2,7 +2,7 @@
 
 This page lists ue-mcp's own category tools and actions.
 
-UE-MCP exposes **<!-- count:tools -->14<!-- /count --> category tools** covering **<!-- count:actions -->663+<!-- /count --> actions**, plus a `flow` tool for running multi-step YAML workflows. Every category tool takes an `action` parameter that selects the operation, plus action-specific parameters.
+UE-MCP exposes **<!-- count:tools -->14<!-- /count --> category tools** covering **<!-- count:actions -->669+<!-- /count --> actions**, plus a `flow` tool for running multi-step YAML workflows. Every category tool takes an `action` parameter that selects the operation, plus action-specific parameters.
 
 !!! tip "First call in any session"
     Start with `project(action="get_status")` to check the connection, then `level(action="get_outliner")` or `asset(action="list")` to explore.
@@ -18,6 +18,12 @@ UE-MCP exposes **<!-- count:tools -->14<!-- /count --> category tools** covering
 
 | Action | Description |
 |--------|-------------|
+| `vehicle_audit` | Compare live assembly against Saved/CarCheck. Params: diagnostic {car,actorPath,pieInstance,intent?,offset?,limit?} |
+| `multiplayer_diff` | Compare replicated mesh/material slots. Params: diagnostic {server:{actorPath,pieInstance},client:{actorPath,pieInstance},ignoreComponents?,offset?,limit?} |
+| `garage_button` | Inspect live widget bindings, visibility and Slate blockers. Params: diagnostic {pieInstance,classFilter,childName} |
+| `performance_sample` | Sample editor process only. Params: diagnostic {setup:{device,platform,quality,scenario,warmup},count?,intervalMs?} |
+| `performance_compare` | Matched A/B p95 and peak memory. Params: diagnostic {baseline,candidate} as sample results or Saved/MCPDiagnostics JSON stems |
+| `object_events` | Window in one normalized event export. Params: diagnostic {capture,clock,world,objectId,channel,atMs,radiusMs?,offset?,limit?}, capture inline or Saved/MCPDiagnostics JSON stem |
 | `get_status` | Check server mode and editor connection. Also reports pluginBuildStale when the compiled bridge is older than its source, which is the real cause of 'Unknown method' on handlers that do exist (#785). Reports sourceControl when a provider is configured, because saves then check packages out - with Git LFS that takes team-visible locks and each file costs a network round trip |
 | `set_project` | Switch project: moves both path resolution and the editor connection to the new .uproject. Params: `projectPath` |
 | `list_editors` | List every editor session this server drives: name, project, bridge port, whether the socket is connected, whether anything is answering on that port, and which session untargeted calls fall through to (#817) |
@@ -611,7 +617,7 @@ UE-MCP exposes **<!-- count:tools -->14<!-- /count --> category tools** covering
 | `get_pie_config` | Read current ULevelEditorPlaySettings (numClients, netMode, single-process, separate-server) (#384) |
 | `pie_set_player_view` | Point the running PIE player's view (control rotation) at a pitch/yaw/roll so a capture frames the intended direction. Requires PIE. Params: `pitch?, yaw?, roll? (#671)` |
 | `stage_game_input` | Stage input for the running game: set input mode (gameOnly\|gameAndUI\|uiOnly) and mouse cursor so injected/simulated input reaches the pawn. This only sets the mode - the injection itself lives in pie_inject_key / pie_inject_input_action, not here. Requires PIE. Params: `inputMode? (default gameOnly), showMouseCursor? (#671)` |
-| `run_automation_tests` | Run registered Automation tests matching a filter and return per-test pass/fail plus error lines. Runs them synchronously through the test framework rather than the console queue, and suspends the editor's unfocused-CPU throttle for the duration - otherwise an unfocused editor drops to a few FPS and the framework's interactive-frame-rate gate never opens, leaving tests queued forever (#765). Params: `filter?, maxTests? (default 50) (#693)` |
+| `run_automation_tests` | Run UE tests across frames. Wait by default or use background=true then testCommand=poll/cancel with jobId. Params: `filter?, maxTests?, timeoutSeconds?, background?, jobId?, testCommand?` |
 | `list_dirty_packages` | Enumerate currently-dirty content + map packages, read from the editor's own dirty-package lists (the same ones Save All uses). Includes a never-saved /Temp world, because an unsaved new map is exactly the unsaved work a caller needs to see before closing or reloading (#340) |
 | `request_editor_shutdown` | Ask the editor to close itself from inside the engine, after it has checked that closing is safe. Refuses by default when any content or map package is dirty (including an unsaved /Temp world) and reports which ones, so nothing is lost to a silent discard. Ends an active PIE/SIE session first and closes only once play has actually stopped. The response is returned before the process exits. Use editor(stop_editor) for the full stop-and-confirm flow; this action is the in-engine half of it. Params: `requireClean? (default true), endPIE? (default true)` |
 

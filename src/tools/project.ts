@@ -1,3 +1,4 @@
+import { diagnostics } from "../diagnostics.js";
 import { checkPluginFreshness } from "../plugin-freshness.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -58,6 +59,7 @@ export const projectTool: ToolDef = categoryTool(
   "project",
   "Project status and editor connection: get_status (is the editor connected?), set_project (switch/redirect the bridge to another .uproject), get_info. Also config INI files, module load state, and C++ source inspection. Call project(get_status) first in any session.",
   {
+    ...diagnostics,
     get_status: {
       description: "Check server mode and editor connection. Also reports pluginBuildStale when the compiled bridge is older than its source, which is the real cause of 'Unknown method' on handlers that do exist (#785). Reports sourceControl when a provider is configured, because saves then check packages out - with Git LFS that takes team-visible locks and each file costs a network round trip",
       handler: async (ctx) => {
@@ -956,6 +958,7 @@ export const projectTool: ToolDef = categoryTool(
   },
   undefined,
   {
+    diagnostic: z.record(z.unknown()).optional().describe("Diagnostic arguments, see each diagnostic action"),
     projectPath: z.string().optional().describe("For set_project / add_editor: path to .uproject"),
     editorName: z.string().optional().describe("For add_editor: name to address the new session by (default the project name) (#817)"),
     editorTarget: z.string().optional().describe("For use_editor / drop_editor: session name, project name, or .uproject path (#817)"),

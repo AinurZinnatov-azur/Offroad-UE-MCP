@@ -5,7 +5,7 @@
 [![stars](https://img.shields.io/github/stars/db-lyon/ue-mcp)](https://github.com/db-lyon/ue-mcp/stargazers)
 [![MIT](https://img.shields.io/npm/l/ue-mcp)](LICENSE)
 
-**Unreal Engine Model Context Protocol Server** - gives AI assistants deep read/write access to the Unreal Editor through <!-- count:tools -->14<!-- /count --> category tools covering <!-- count:actions -->663+<!-- /count --> actions, plus a YAML flow engine for multi-step workflows.
+**Unreal Engine Model Context Protocol Server** - gives AI assistants deep read/write access to the Unreal Editor through <!-- count:tools -->14<!-- /count --> category tools covering <!-- count:actions -->669+<!-- /count --> actions, plus a YAML flow engine for multi-step workflows.
 
 On UE 5.8+ it also wraps Epic's entire native AI Toolset Registry - 830 official Unreal tools, called in-process and surfaced as `epic_*` actions in the matching category, e.g. static meshes in `asset`.
 
@@ -112,7 +112,7 @@ flows:
 flow(action="run", flowName="build_and_check")
 ```
 
-Every one of the <!-- count:actions -->663+<!-- /count --> actions is also a flow task. Flows support step references, retries, rollback, custom tasks in your own `.js`/`.ts`, and shell steps. See [Flows](https://ue-mcp.com/docs/flows/).
+Every one of the <!-- count:actions -->669+<!-- /count --> actions is also a flow task. Flows support step references, retries, rollback, custom tasks in your own `.js`/`.ts`, and shell steps. See [Flows](https://ue-mcp.com/docs/flows/).
 
 ## Plugins
 
@@ -188,3 +188,9 @@ If an AI agent had to fall back to `execute_python` during your session, it will
 UE-MCP is licensed under the **MIT License**. Use it freely in personal, educational, and commercial projects. See [LICENSE](LICENSE).
 
 Contributions are accepted under the same MIT License (inbound contributions are licensed under the project's outbound license).
+
+## UE 5.5 diagnostics
+
+Set UE_MCP_PROFILE=diagnostics on a separate server for a read-only action list. It supports full, lean and micro and excludes flow, plugin injection and Python. This limits MCP dispatch only. The default profile is unchanged. For project actions see docs/tool-reference.md and scripts/import-diagnostics.py --help. Sample setup values are operator-supplied strings for device, platform, scenario, quality and warmup. Each event capture represents one world and one trace clock. Exporting a large trace takes several minutes.
+
+For a built source editor set UE_MCP_TEST_ENGINE_ROOT to the directory containing Engine and run scripts/build-test55.ps1. The isolated fixture lives in tests/ue_mcp. scripts/test-automation55.mjs expects the PID of that fixture launched with -nullrhi -MCPFixtureFail -MCPFixtureSlow and optionally the log from a clean UE.MCP command-line automation run. It closes the verified fixture. Never point it at a game project.

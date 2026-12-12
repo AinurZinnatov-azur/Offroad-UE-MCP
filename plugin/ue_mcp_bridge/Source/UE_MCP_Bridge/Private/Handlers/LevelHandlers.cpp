@@ -1,4 +1,6 @@
 #include "LevelHandlers.h"
+#include "Engine/NetDriver.h"
+#include "Engine/PackageMapClient.h"
 #include "HandlerRegistry.h"
 #include "HandlerUtils.h"
 #include "VolumeHelpers_Internal.h"
@@ -807,6 +809,19 @@ TSharedPtr<FJsonValue> FLevelHandlers::GetComponentTree(const TSharedPtr<FJsonOb
 	auto Result = MCPSuccess();
 	Result->SetStringField(TEXT("actorLabel"), Actor->GetActorLabel());
 	Result->SetStringField(TEXT("actorClass"), Actor->GetClass()->GetName());
+	Result->SetStringField(TEXT("actorPath"), Actor->GetPathName());
+	Result->SetStringField(TEXT("netMode"), DescribePIENetMode(World));
+	Result->SetStringField(TEXT("worldPath"), World->GetPathName());
+	Result->SetNumberField(TEXT("frame"), static_cast<double>(GFrameCounter));
+	if (const FWorldContext* Context = GEngine->GetWorldContextFromWorld(World))
+	{
+		Result->SetNumberField(TEXT("pieInstance"), Context->PIEInstance);
+	}
+	if (UNetDriver* Driver = World->GetNetDriver(); Driver && Driver->GuidCache.IsValid())
+	{
+		const FNetworkGUID Guid = Driver->GuidCache->GetNetGUID(Actor);
+		if (Guid.IsValid() && !Guid.IsDefault()) Result->SetStringField(TEXT("netGuid"), Guid.ToString());
+	}
 	Result->SetNumberField(TEXT("componentCount"), CompArr.Num());
 	Result->SetArrayField(TEXT("components"), CompArr);
 	return MCPResult(Result);

@@ -1,4 +1,5 @@
 #include "EditorHandlers.h"
+#include "DynamicRHI.h"
 #include "DialogHandlers.h"
 #include "HandlerRegistry.h"
 #include "HandlerUtils.h"
@@ -1300,6 +1301,12 @@ TSharedPtr<FJsonValue> FEditorHandlers::GetEditorPerformanceStats(const TSharedP
 	auto Result = MCPSuccess();
 	Result->SetNumberField(TEXT("fps"), FPS);
 	Result->SetNumberField(TEXT("deltaTime"), DeltaTime);
+	Result->SetNumberField(TEXT("frame"), static_cast<double>(GFrameCounter));
+	if (GDynamicRHI && !GUsingNullRHI)
+	{
+		const uint32 Cycles = RHIGetGPUFrameCycles();
+		if (Cycles) Result->SetNumberField(TEXT("gpuMs"), FPlatformTime::ToMilliseconds(Cycles));
+	}
 
 	// Memory stats
 	FPlatformMemoryStats MemStats = FPlatformMemory::GetStats();

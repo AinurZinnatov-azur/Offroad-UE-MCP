@@ -118,6 +118,12 @@ const READ_VERBS: ReadonlySet<string> = new Set<string>([
  * it is not what the verb says. Keyed `category.action`.
  */
 const OVERRIDES: Readonly<Record<string, ActionClass>> = {
+  "project.vehicle_audit": "read",
+  "project.multiplayer_diff": "read",
+  "project.garage_button": "read",
+  "project.performance_sample": "read",
+  "project.performance_compare": "read",
+  "project.object_events": "read",
   // ── Address the server's session registry, never an editor ──────────
   // Routing cannot land these in the wrong editor: they do not reach a bridge
   // and they name their subject in their own parameters. Requiring an `editor`

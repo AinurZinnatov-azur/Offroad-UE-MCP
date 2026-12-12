@@ -110,6 +110,8 @@ export function syncRequestedPort(
   port: number,
   source: "lockfile" | "config" | "derived" | "explicit" | "env" | "default",
 ): void {
+  // A diagnostic client observes existing ports and must not steer the next launch.
+  if (process.env.UE_MCP_PROFILE === "diagnostics") return;
   if (source === "explicit" || source === "env" || source === "config") {
     publishRequestedPort(projectDir, port, source);
     return;

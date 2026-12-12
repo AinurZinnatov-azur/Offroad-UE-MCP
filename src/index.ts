@@ -47,6 +47,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import yaml from "js-yaml";
 
+import { diagnosticGraph } from "./diagnostics.js";
 import { ALL_TOOLS, setLiveToolGraph } from "./tools.js";
 import { checkPluginFreshness } from "./plugin-freshness.js";
 import {
@@ -56,6 +57,10 @@ import {
   explainMissingAction,
   type SessionSurface,
 } from "./session-surface.js";
+
+const diagnosticsOnly = process.env.UE_MCP_PROFILE === "diagnostics";
+if (process.env.UE_MCP_PROFILE && !diagnosticsOnly && process.env.UE_MCP_PROFILE !== "default")
+  throw Error("UE_MCP_PROFILE must be default or diagnostics");
 
 type TextBlock = { type: "text"; text: string };
 
@@ -288,6 +293,7 @@ async function main() {
   // Reads the addressed session's project, so a flow declared in one project's
   // ue-mcp.yml is not reported as belonging to another's.
   const getFlows = (forSession?: EditorSession): Array<{ name: string; description?: string }> => {
+    if (diagnosticsOnly) return [];
     const load = perSession.get(forSession ?? primary) ?? primaryLoad;
     try {
       const cfg = loadFlowConfig(load.surface.tools, load.configDir, {
@@ -403,7 +409,7 @@ async function main() {
   // cannot be renegotiated, so an editor whose plugins document a category
   // has to have that documented for the whole server or not at all.
   const knowledgeBlock = buildKnowledgeBlock(unionKnowledge(surfaces));
-  const baseInstructions = contextStrategy === "micro"
+  const baseInstructions = diagnosticsOnly ? "Read-only diagnostics. Start with project.get_status. Use project actions with diagnostic arguments. Missing observations are not passes. In micro use tools.describe and tools.call." : contextStrategy === "micro"
     ? SERVER_INSTRUCTIONS_MICRO
     : contextStrategy === "lean"
       ? SERVER_INSTRUCTIONS_LEAN
@@ -627,98 +633,97 @@ async function main() {
     registeredTools.set(tool.name, registration);
   }
 
-  // ── Load ue-mcp.yml and register flow tool ──────────────────────
-  // Log initial load
-  const initialLoad = loadFlowConfig(activeTools, configDir, {
-    tasks: pluginLoad.taskDefs,
-    flows: pluginLoad.flowDefs,
-  });
-  console.error(`[ue-mcp] ue-mcp.yml loaded - ${Object.keys(initialLoad.config.flows).length} flow(s), ${Object.keys(initialLoad.config.tasks).length} custom task(s)`);
+  if (!diagnosticsOnly) {
+    // ── Load ue-mcp.yml and register flow tool ──────────────────────
+    // Log initial load
+    const initialLoad = loadFlowConfig(activeTools, configDir, {
+      tasks: pluginLoad.taskDefs,
+      flows: pluginLoad.flowDefs,
+    });
+    console.error(`[ue-mcp] ue-mcp.yml loaded - ${Object.keys(initialLoad.config.flows).length} flow(s), ${Object.keys(initialLoad.config.tasks).length} custom task(s)`);
 
-  // Config is reloaded on every flow call - edit ue-mcp.yml without restarting.
-  // Resolved from the addressed editor: a flow declared in one project's
-  // ue-mcp.yml belongs to that project, and its steps have to dispatch through
-  // that project's registry or a step naming an action only that project has
-  // would fail as unknown.
-  const loadFor = (target: ToolContext | undefined): SessionLoad =>
-    (target?.session ? perSession.get(target.session) : undefined) ?? primaryLoad;
-  const reloadConfigFor = (target?: ToolContext): FlowConfig => {
-    const load = loadFor(target);
-    return loadFlowConfig(load.surface.tools, load.configDir, {
-      tasks: load.pluginLoad.taskDefs,
-      flows: load.pluginLoad.flowDefs,
-    }).config;
-  };
-  const flowTool = createFlowTool(
-    (target) => loadFor(target).registry ?? registry,
-    reloadConfigFor,
-  );
-  targetable.push(flowTool);
-  const flowShape: Record<string, z.ZodType> = {};
-  for (const [key, schema] of Object.entries(flowTool.schema)) {
-    flowShape[key] = schema;
-  }
-  const flowRegistration = server.tool(flowTool.name, flowTool.description, flowShape, async (rawParams) => {
-    try {
-      // A flow addresses one editor for the whole run. `params` is forwarded
-      // verbatim into every step's options, so a target left in there would
-      // reach bridge.call on every unmapped action: read it as the run's
-      // target and strip it from both places.
-      const nested = rawParams.params && typeof rawParams.params === "object"
-        ? (rawParams.params as Record<string, unknown>)
-        : undefined;
-      const target = flowTool.injectedEditorParam
-        ? rawParams[EDITOR_TARGET_PARAM] ?? nested?.[EDITOR_TARGET_PARAM]
-        : undefined;
-      const session = flowTool.injectedEditorParam ? sessions.resolve(target) : sessions.active;
-      const params = stripEditorTarget(rawParams);
-      if (nested) params.params = stripEditorTarget(nested);
-
-      // A flow is whatever its steps are, so an untargeted run is gated like
-      // any other change. `plan` and `list` read and are not.
-      const untargeted = gateUntargeted(
-        `${flowTool.name}.${String(params.action ?? "")}`,
-        typeof target === "string" && target.trim() !== "",
-      );
-      if (untargeted) {
-        return {
-          content: withUpgradeNotice([{ type: "text" as const, text: `Error: ${untargeted}` }]),
-          isError: true,
-        };
-      }
-
-      const result = await flowTool.handler(sessionContext(ctx, session), params);
-      const text = typeof result === "string" ? result : JSON.stringify(result, null, 2);
-      const failed = result && typeof result === "object" && "success" in result && result.success === false;
-      return {
-        content: withUpgradeNotice([{ type: "text" as const, text }, ...attribution(session)]),
-        ...(failed ? { isError: true } : {}),
-      };
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      return { content: withUpgradeNotice([{ type: "text" as const, text: `Error: ${msg}` }]), isError: true };
+    // Config is reloaded on every flow call - edit ue-mcp.yml without restarting.
+    // Resolved from the addressed editor: a flow declared in one project's
+    // ue-mcp.yml belongs to that project, and its steps have to dispatch through
+    // that project's registry or a step naming an action only that project has
+    // would fail as unknown.
+    const loadFor = (target: ToolContext | undefined): SessionLoad =>
+      (target?.session ? perSession.get(target.session) : undefined) ?? primaryLoad;
+    const reloadConfigFor = (target?: ToolContext): FlowConfig => {
+      const load = loadFor(target);
+      return loadFlowConfig(load.surface.tools, load.configDir, {
+        tasks: load.pluginLoad.taskDefs,
+        flows: load.pluginLoad.flowDefs,
+      }).config;
+    };
+    const flowTool = createFlowTool(
+      (target) => loadFor(target).registry ?? registry,
+      reloadConfigFor,
+    );
+    targetable.push(flowTool);
+    const flowShape: Record<string, z.ZodType> = {};
+    for (const [key, schema] of Object.entries(flowTool.schema)) {
+      flowShape[key] = schema;
     }
-  });
-  registeredTools.set(flowTool.name, flowRegistration);
+    const flowRegistration = server.tool(flowTool.name, flowTool.description, flowShape, async (rawParams) => {
+      try {
+        // A flow addresses one editor for the whole run. `params` is forwarded
+        // verbatim into every step's options, so a target left in there would
+        // reach bridge.call on every unmapped action: read it as the run's
+        // target and strip it from both places.
+        const nested = rawParams.params && typeof rawParams.params === "object"
+          ? (rawParams.params as Record<string, unknown>)
+          : undefined;
+        const target = flowTool.injectedEditorParam
+          ? rawParams[EDITOR_TARGET_PARAM] ?? nested?.[EDITOR_TARGET_PARAM]
+          : undefined;
+        const session = flowTool.injectedEditorParam ? sessions.resolve(target) : sessions.active;
+        const params = stripEditorTarget(rawParams);
+        if (nested) params.params = stripEditorTarget(nested);
+
+        // A flow is whatever its steps are, so an untargeted run is gated like
+        // any other change. `plan` and `list` read and are not.
+        const untargeted = gateUntargeted(
+          `${flowTool.name}.${String(params.action ?? "")}`,
+          typeof target === "string" && target.trim() !== "",
+        );
+        if (untargeted) {
+          return {
+            content: withUpgradeNotice([{ type: "text" as const, text: `Error: ${untargeted}` }]),
+            isError: true,
+          };
+        }
+
+        const result = await flowTool.handler(sessionContext(ctx, session), params);
+        const text = typeof result === "string" ? result : JSON.stringify(result, null, 2);
+        const failed = result && typeof result === "object" && "success" in result && result.success === false;
+        return {
+          content: withUpgradeNotice([{ type: "text" as const, text }, ...attribution(session)]),
+          ...(failed ? { isError: true } : {}),
+        };
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        return { content: withUpgradeNotice([{ type: "text" as const, text: `Error: ${msg}` }]), isError: true };
+      }
+    });
+    registeredTools.set(flowTool.name, flowRegistration);
+    // The optional flow HTTP surface is excluded from read-only sessions too.
+    if (project.config.http?.enabled) {
+      try {
+        startFlowHttpServer(flowTool, ctx, {
+          port: project.config.http.port,
+          host: project.config.http.host,
+        });
+      } catch (e) {
+        console.error(`[ue-mcp] Failed to start HTTP server: ${e instanceof Error ? e.message : e}`);
+      }
+    }
+  }
 
   // Re-advertise whenever the session set changes, and take the first pass now
   // that every tool is registered.
   sessions.onCountChanged = () => syncEditorTargeting();
   syncEditorTargeting();
-
-  // ── Optional HTTP surface for flow.run (#144) ───────────────────
-  // Off by default; opt-in via ue-mcp.yml `ue-mcp.http: { enabled: true, port: 7723 }`.
-  // Binds to 127.0.0.1 only - do NOT expose to the network without adding auth.
-  if (project.config.http?.enabled) {
-    try {
-      startFlowHttpServer(flowTool, ctx, {
-        port: project.config.http.port,
-        host: project.config.http.host,
-      });
-    } catch (e) {
-      console.error(`[ue-mcp] Failed to start HTTP server: ${e instanceof Error ? e.message : e}`);
-    }
-  }
 
   // ── Bridge connections ───────────────────────────────────────────
   // One socket per session. A session whose editor is down is still
@@ -741,7 +746,7 @@ async function main() {
   const pluginNote = pluginRecords.length > 0
     ? `, ${activePluginCount}/${pluginRecords.length} plugin(s)`
     : "";
-  console.error(`[ue-mcp] Registered ${tools.length + 1} tools, ${taskCount} tasks (flow engine)${pluginNote}`);
+  console.error(`[ue-mcp] Registered ${tools.length + (diagnosticsOnly ? 0 : 1)} tools, ${taskCount} tasks (flow engine)${pluginNote}`);
 
   const transport = new StdioServerTransport();
   await server.connect(transport);
@@ -780,9 +785,9 @@ async function buildSessionLoad(
   // missing or invalid file means zero plugins, never a fatal error). Then
   // resolve, validate, and inject into target categories BEFORE the flow
   // registry is built so plugin tasks register cleanly.
-  const pluginEntries = readPluginsEntries(configDir);
+  const pluginEntries = diagnosticsOnly ? [] : readPluginsEntries(configDir);
   const pluginLoad = await loadPlugins(
-    baseGraphFor(ALL_TOOLS),
+    baseGraphFor(diagnosticsOnly ? diagnosticGraph(ALL_TOOLS) : ALL_TOOLS),
     pluginEntries,
     configDir,
     packageVersion,
